@@ -130,12 +130,61 @@ ZEN3.
 New generic parameters added after the ZEN3 part (off by default): `moveElimBlockedSlots`, `lsdLineDelivery`, `schedulerQueues`,
 `fastAddBypassDelay`; `INSTR_CORRECTIONS` also accepts `lat_SR` and `divC`.
 
+### Round 12: ZEN3, three mechanisms measured with probes (`improve-r12`)
+
+Development data as in round 11 (961 development loops of the real-loop benchmark, measured on the Ryzen 7 7735U). A diagnosis of the
+round-11 misses grouped them by suspected mechanism; each mechanism was then measured with hand-written probes
+(`microbench/pb`: `pbgen.py`, `pbgen2.py` write the loops, `pb.py` builds and measures them, `pp.py` predicts them; 393 + 42 loops,
+measurements with the per-queue dispatch-stall counters in `microbench/measurements/pb/`), and kept only if it reproduced its probes,
+was a net gain on the development loops and left the guard sets where they were. Every new behavior is a parameter whose default
+keeps the previous behavior; with the three parameters off, the tree gives round 11's result on all 17,569 development, guard and gate
+loops.
+
+| Step (ZEN3) | Commit | Source | Dev ≤10 % (per library) | per loop | MAPE |
+|---|---|---|---:|---:|---:|
+| round 11 | `5429430` | | 70.9 % | 68.8 % | 8.6 % |
+| loads with a scaled index, or with base, index and displacement: one cycle more (alone) | `f900acd` | 76 address-chain probes | 73.7 % | 72.5 % | 8.2 % |
+| four integer scheduler queues of 26 (alone) | `34f5a2c` | 69 window probes; SOG 2.10.1 | 73.3 % | 70.7 % | 8.2 % |
+| lane-crossing and ymm-widening instructions share one throughput limit (alone) | `377cf6a` | 58 probes of pairs and mixes | 71.4 % | 69.4 % | 8.4 % |
+| all three | | | 76.1 % | 74.6 % | 7.6 % |
+
+Guards, within 10 % (round 11 -> round 12): dev13 84.8 -> 85.0, dev11 83.9 -> 83.8, holdout5 83.9 (=), bhive1 (dev half) 89.5 (=),
+bhive3 89.2 (=); the accuracy table of wuica's gate: holdout7 85.5 -> 85.6, holdout8 86.3 -> 86.4, bhive5 88.3 -> 88.5, bhive6
+89.1 -> 89.4, dogfood loops 81.0 (=). Probes within 5 %: address chains 14 -> 34 of 34 (first batch) and 17 -> 31 of 42 (second batch; most of the rest are round trips through a vector register: 9 cycles measured, 11 predicted before and after), windows 40 -> 57 of 69,
+lane-crossing 30 -> 42 of 58. Too-fast error by hardware stall class (share of round 11's too-fast mass): integer scheduler
+20.8 -> 12.6 %, execution-bound 27.2 -> 21.7 %, store-reload interlocks 29.9 -> 26.6 %, FP register file 9.4 -> 7.2 %.
+
+New generic parameters (off by default): `complexAddressLoadDelay`, `sharedThroughputKeys`. ZEN3 also gets `schedulerQueues` (a
+parameter of round 11).
+
+Measured and not kept:
+- **Fusion by operand form.** Retired macro-ops of the probes (`e_*`) and of the real loops agree: `cmp m, imm`, `test m, imm` and
+  `cmp m, r` are not fused with a following Jcc (`cmp r, m`, `test m, r`, the register forms and `add r, m` are), and a Jcc that starts
+  a 64-byte line is fused like any other. As a rule it costs 0.9 points on the development loops (1 in, 10 out): nine one-cycle loops of
+  the strlen / memchr / memcmp shape become 1.3 to 1.5 cycles in the model, while the hardware keeps them at 1.00 with the extra
+  macro-op. The rule is right; it exposes the model's known error on small loops (below).
+- **Fused register-writing pairs on two units.** Five `inc` + `jz` pairs per iteration take 2.50 cycles, four `add` + `jnz` 4.00 (the
+  chain): two per cycle, on scheduler 0 (ALU0) or scheduler 3 (ALU3 with the branch unit), not ALU0 only. As a port set (ALU0 or ALU3)
+  the model then runs five branches in two cycles (measured 2.50); development -0.1. It needs a uop that occupies two units.
+- **How an operation gets its scheduler.** SOG 2.10.1: the schedulers receive up to six macro-ops per cycle, at most two per scheduler,
+  and each scheduler serves one ALU and one AGU or the branch unit. The model assigns each uop to the least-loaded port. Probes that
+  this does not reproduce: ALU mixes with a restricted instruction (1 `imul` + 4 `add`: 1.75, model 1.25; 4 `imul` + 4 `rorx` + 4
+  `add`: 6.50, model 4.00, though 4 + 4 without the adds is 4.00); 12 `imul` fillers before or after 48 `lea` fill the queue of ALU1
+  (a run of any-ALU operations is split evenly, also into a full queue), but spread among 72 `lea` they do not; memory operations run
+  at 2.4 per cycle where the model has 3 when four loads come before two stores (2.50 against 2.00; load-load-store order reaches 3.0;
+  the real loops `defilter_up` and `xorbuf2` / `xorbuf3` are reproduced by the probes); a second never-taken fused branch beside five
+  adds costs a full cycle. No rule was found in this round; the probe sets `a_*`, `m_*` and `w_*` are the data for one.
+- Not followed up: `vpermd` beside other lane-crossing instructions (1.34 each; no throughput limit in the data); `vpmovzx*` and `vpermq`
+  ymm take 1.0 cycle each, not 1.27, when other vector work lies between them; fillers that are loads slow the window from 48 (load-queue
+  stalls); the front-end probes (`f_*`) used a NOP with a displacement, which the op-cache field rule counts, and say nothing.
+
 ## 3. Validation harness (`microbench/`)
 
 - `microbench/fuzz/`: random-loop generator, perf measurement, scoring (`fuzz_report.py`), held-out sets.
 - `microbench/real/`: loops from BHive basic blocks (`bhive_gen.py`, `real_measure.py`).
 - Microbenchmarks for individual rules (`renaming_test.sh`, `zero_idiom_test.sh`, ...), measurements in `microbench/measurements/`.
 - `intel_regression.sh`: checks that the stock Intel models are unchanged.
+- `microbench/pb/`: probe loops of round 12 with padding, pre-loop code and extra counters (`pb.py`, `pbgen.py`, `pbgen2.py`, `pp.py`).
 - `71b229b` removed three one-off experiment scripts.
 
 ## 4. How to check that a change does not alter predictions
