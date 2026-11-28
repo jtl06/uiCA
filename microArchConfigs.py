@@ -14,7 +14,8 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0):
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0,
+                complexAddressLoadDelay=0):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -156,6 +157,9 @@ class MicroArchConfig:
       # if > 0: the result of a fast FP add/sub (ADDPS/PD/SS/SD, SUBPS/PD/SS/SD, also VEX) reaches a consumer that is not one of these this many
       # cycles later
       self.fastAddBypassDelay = fastAddBypassDelay
+      # if > 0: a load whose address has a scaled index (scale 2, 4 or 8) or a base, an index and a displacement takes this many cycles
+      # longer (the load uops of all instructions, whichever address register the dependency comes through)
+      self.complexAddressLoadDelay = complexAddressLoadDelay
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -423,6 +427,12 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # retired macro-ops (perf, Ryzen 7 7735U, real-loop diagnosis): 29 development loops with 'cmp'/'test' with a memory operand + Jcc
    # retire one macro-op fewer per iteration than the model had
    amdBranchFusionRules = True,
+   # perf, Ryzen 7 7735U (round 12, microbench/pb: probes t_* and u_*, chains through the address): [base], [base+disp] and [base+index]
+   # 4 cycles; [base+index*2/4/8], with or without a displacement, and [base+index+disp] 5 cycles, whichever register is on the chain,
+   # after a load or an ALU op, for load-ops (xor, popcnt, imul), sign-extending loads (5 -> 6) and vector loads (9 -> 10 with the move
+   # back); the three table-driven CRC steps of the real loops: 8.02 / 7.98 / 7.00 cycles, before 7 / 7 / 6. SOG 19h, 2.6.2: 4- or
+   # 5-cycle integer load-to-use latency.
+   complexAddressLoadDelay = 1,
    sameRegMoveEliminated = True, # perf, Ryzen 7 7735U (microbench SET=movs): 'mov r11d, r11d; sub r11, r12' runs at 1 cycle per iteration
    loadPorts = 'ghi',
    storeAddrPorts = 'yz', # virtual ports for the store-address uops of read-modify-write instructions; see convertXML.py

@@ -1513,6 +1513,11 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             for outOp in outputOperands:
                uopLatencies[outOp] = max([instr.latencies[(a, outOp)] for a in instr.memAddrOperands if (a, outOp) in instr.latencies]
                                          or [uArchConfig.loadLatency])
+         if uArchConfig.complexAddressLoadDelay and memAddr and memAddr.get('index') and (
+               ((memAddr.get('scale') or 1) > 1) or (memAddr.get('base') and memAddr.get('disp'))):
+            # MicroArchConfig.complexAddressLoadDelay
+            for outOp in outputOperands:
+               uopLatencies[outOp] += uArchConfig.complexAddressLoadDelay
          loadUopProps.append(UopProperties(instr, pc, inputOperands, outputOperands, uopLatencies, isLoadUop=True, memAddr=memAddr))
          loadUopProps[-1].forwardDelay = uArchConfig.storeForwardDelay
          if uArchConfig.vectorStoreForwardDelay:
