@@ -433,6 +433,12 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # back); the three table-driven CRC steps of the real loops: 8.02 / 7.98 / 7.00 cycles, before 7 / 7 / 6. SOG 19h, 2.6.2: 4- or
    # 5-cycle integer load-to-use latency.
    complexAddressLoadDelay = 1,
+   # SOG 19h, 2.10.1: four integer schedulers of 24 entries; 2.10.2: each with one ALU and an AGU (0-2) or the branch unit (3). Window
+   # probes (round 12, microbench/pb: probes w_*: a 60-cycle chain, N fillers that wait for it, a second 60-cycle chain): slower from 24
+   # IMUL fillers (ALU1 only; 76.1 cycles, before 60.0, now 77.0), from 48 RORX (ALU1/2; 77.1, now 75.5) and from 88 LEA (any ALU; 74.1,
+   # now 74.5); fillers that do not wait cost nothing. The size is the one that reproduces the onsets with the rule of
+   # schedulerQueues (issue stops when a queue has no room for a full issue group): 57 of the 69 window probes within 5 % (before 40).
+   schedulerQueues = (('ag', 26), ('bh', 26), ('ci', 26), ('dq', 26)),
    sameRegMoveEliminated = True, # perf, Ryzen 7 7735U (microbench SET=movs): 'mov r11d, r11d; sub r11, r12' runs at 1 cycle per iteration
    loadPorts = 'ghi',
    storeAddrPorts = 'yz', # virtual ports for the store-address uops of read-modify-write instructions; see convertXML.py
