@@ -1,0 +1,491 @@
+[
+{
+"name": "u_i1",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i2",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax*2]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i4",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax*4]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i8",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_b",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_bd",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax+8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_bd32",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax+0x1000]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_b_fi8",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax+r13*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_b_fi1",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax+r13]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_b_fi1d",
+"set": "adr",
+"body": [
+"add rax, rdi",
+"mov rax, qword ptr [rax+r13+8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i1d",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax+8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i1d32",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax+0x1000]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_i2d",
+"set": "adr",
+"body": [
+"mov rax, qword ptr [rdi+rax*2+8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_sxd_i1",
+"set": "adr",
+"body": [
+"movsxd rax, dword ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_sxd_i4",
+"set": "adr",
+"body": [
+"movsxd rax, dword ptr [rdi+rax*4]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_sx8_i1",
+"set": "adr",
+"body": [
+"movsx eax, byte ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_sx8_i1d",
+"set": "adr",
+"body": [
+"movsx eax, byte ptr [rdi+rax+5]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_zx16_i1",
+"set": "adr",
+"body": [
+"movzx eax, word ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_zx16_i2",
+"set": "adr",
+"body": [
+"movzx eax, word ptr [rdi+rax*2]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_m32_i1",
+"set": "adr",
+"body": [
+"mov eax, dword ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_m32_i4",
+"set": "adr",
+"body": [
+"mov eax, dword ptr [rdi+rax*4]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vq_i1",
+"set": "adr",
+"body": [
+"vmovq xmm0, qword ptr [rdi+rax]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vq_i8",
+"set": "adr",
+"body": [
+"vmovq xmm0, qword ptr [rdi+rax*8]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vq_i1d",
+"set": "adr",
+"body": [
+"vmovq xmm0, qword ptr [rdi+rax+8]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vx_i1",
+"set": "adr",
+"body": [
+"vmovdqu xmm0, xmmword ptr [rdi+rax]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vx_i8",
+"set": "adr",
+"body": [
+"vmovdqu xmm0, xmmword ptr [rdi+rax*8]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vy_i1",
+"set": "adr",
+"body": [
+"vmovdqu ymm0, ymmword ptr [rdi+rax]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vy_i8",
+"set": "adr",
+"body": [
+"vmovdqu ymm0, ymmword ptr [rdi+rax*8]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_vop_i1",
+"set": "adr",
+"body": [
+"vpaddq xmm0, xmm12, xmmword ptr [rdi+rax]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [
+"vpxor xmm12, xmm12, xmm12"
+],
+"pad": 0
+},
+{
+"name": "u_vop_i8",
+"set": "adr",
+"body": [
+"vpaddq xmm0, xmm12, xmmword ptr [rdi+rax*8]",
+"vmovq rax, xmm0",
+"dec rcx",
+"jnz .L"
+],
+"pre": [
+"vpxor xmm12, xmm12, xmm12"
+],
+"pad": 0
+},
+{
+"name": "u_pop_i1",
+"set": "adr",
+"body": [
+"popcnt rax, qword ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_pop_i8",
+"set": "adr",
+"body": [
+"popcnt rax, qword ptr [rdi+rax*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_imul_i1",
+"set": "adr",
+"body": [
+"imul rax, qword ptr [rdi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_imul_i8",
+"set": "adr",
+"body": [
+"imul rax, qword ptr [rdi+rax*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_rmw_i8",
+"set": "adr",
+"body": [
+"add rax, r13",
+"add qword ptr [rsi+rax*8], r14",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_ld_i8",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi+rax*8], rax",
+"mov rax, qword ptr [rsi+rax*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_ld_i1",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi+rax], rax",
+"mov rax, qword ptr [rsi+rax]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_ld_b",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi], rax",
+"mov rax, qword ptr [rsi]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_ld_fi8",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi+r13*8], rax",
+"mov rax, qword ptr [rsi+r13*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_ld_fi1d",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi+r13+8], rax",
+"mov rax, qword ptr [rsi+r13+8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_add_ld_fi8",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi+r13*8], rax",
+"add rax, qword ptr [rsi+r13*8]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+},
+{
+"name": "u_st_add_ld_b",
+"set": "adr",
+"body": [
+"mov qword ptr [rsi], rax",
+"add rax, qword ptr [rsi]",
+"dec rcx",
+"jnz .L"
+],
+"pre": [],
+"pad": 0
+}
+]
