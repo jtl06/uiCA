@@ -15,7 +15,7 @@ class MicroArchConfig:
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0,
-                complexAddressLoadDelay=0):
+                complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -160,6 +160,9 @@ class MicroArchConfig:
       # if > 0: a load whose address has a scaled index (scale 2, 4 or 8) or a base, an index and a displacement takes this many cycles
       # longer (the load uops of all instructions, whichever address register the dependency comes through)
       self.complexAddressLoadDelay = complexAddressLoadDelay
+      # ((key, (prefix of an instruction's uops.info string, ...)), ...): the instructions that match a prefix share one throughput limit
+      # (Instr.TPKey): each blocks it for its own TP
+      self.sharedThroughputKeys = sharedThroughputKeys
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -439,6 +442,15 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # now 74.5); fillers that do not wait cost nothing. The size is the one that reproduces the onsets with the rule of
    # schedulerQueues (issue stops when a queue has no room for a full issue group): 57 of the 69 window probes within 5 % (before 40).
    schedulerQueues = (('ag', 26), ('bh', 26), ('ci', 26), ('dq', 26)),
+   # perf, Ryzen 7 7735U (round 12, microbench/pb: probes l_*): the lane-crossing and ymm-widening instructions share one unit: two of
+   # one kind and two of another take the sum of their times (vextracti128 + vinserti128 4.00 cycles, vextracti128 + vpmovzxbw 4.49,
+   # vpmovzxbw + vpermq 5.23, three kinds 6.39 and 7.22; before 2.0 to 3.3, now 4.0 to 7.0), while each kind alone was right
+   sharedThroughputKeys = (('lanecross', ('VEXTRACTI128 ', 'VEXTRACTF128 ', 'VINSERTI128 ', 'VINSERTF128 ', 'VPERM2I128 ', 'VPERM2F128 ',
+                                         'VPERMQ (YMM', 'VPERMPD (YMM', 'VPERMD (YMM', 'VPERMPS (YMM', 'VPBROADCASTB (YMM', 'VPBROADCASTW (YMM',
+                                         'VPBROADCASTD (YMM', 'VPBROADCASTQ (YMM', 'VBROADCASTSS (YMM', 'VBROADCASTSD (YMM', 'VBROADCASTI128 ',
+                                         'VBROADCASTF128 ', 'VPMOVZXBW (YMM', 'VPMOVZXBD (YMM', 'VPMOVZXBQ (YMM', 'VPMOVZXWD (YMM',
+                                         'VPMOVZXWQ (YMM', 'VPMOVZXDQ (YMM', 'VPMOVSXBW (YMM', 'VPMOVSXBD (YMM', 'VPMOVSXBQ (YMM',
+                                         'VPMOVSXWD (YMM', 'VPMOVSXWQ (YMM', 'VPMOVSXDQ (YMM')),),
    sameRegMoveEliminated = True, # perf, Ryzen 7 7735U (microbench SET=movs): 'mov r11d, r11d; sub r11, r12' runs at 1 cycle per iteration
    loadPorts = 'ghi',
    storeAddrPorts = 'yz', # virtual ports for the store-address uops of read-modify-write instructions; see convertXML.py

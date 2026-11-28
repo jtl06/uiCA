@@ -460,6 +460,9 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
 
       if instruction is None:
          instruction = UnknownInstr(instrD['asm'], instrD['opcode'], posNominalOpcode)
+      for key, prefixes in uArchConfig.sharedThroughputKeys:
+         if instruction.instrStr.startswith(tuple(prefixes)):
+            instruction.TPKey = key
 
       # Macro-fusion
       if instructions:
