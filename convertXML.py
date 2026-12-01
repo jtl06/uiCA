@@ -239,7 +239,9 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
    elif memR and memW:
       nALU = macroOps
    elif memR:
-      isPureLoad = usesVecRegs or (category in ['DATAXFER', 'POP']) or (addrLat and min(addrLat) <= loadLatency)
+      # perf, Ryzen 7 7735U (three 'add', k prefetches and 'dec/jnz': 1.00 cycles for k = 0, 1, 2, for PREFETCHT0/T1/T2/NTA and
+      # PREFETCHW, one macro-op each): a prefetch is a load without an ALU uop
+      isPureLoad = usesVecRegs or (category in ['DATAXFER', 'POP', 'PREFETCH']) or (addrLat and min(addrLat) <= loadLatency)
       nALU = (macroOps - 1) if isPureLoad else macroOps
    else:
       isPureStore = (category in ['DATAXFER', 'PUSH'])
