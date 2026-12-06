@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0,
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0,
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -157,6 +157,13 @@ class MicroArchConfig:
       # if > 0: the result of a fast FP add/sub (ADDPS/PD/SS/SD, SUBPS/PD/SS/SD, also VEX) reaches a consumer that is not one of these this many
       # cycles later
       self.fastAddBypassDelay = fastAddBypassDelay
+      # cycles added to an input of a vector uop when exactly one of producer and consumer is an AES round (AESENC, AESDEC and their LAST
+      # forms; ICX probes: AES and a vector integer, shuffle or FP operation in a chain take 2 cycles more per round trip than their latencies)
+      self.aesBypassDelay = aesBypassDelay
+      # ((instruction string, latency), ...): every register-to-register latency of these forms (instructions.py)
+      self.regLatencyOverrides = regLatencyOverrides
+      # cycles added to the second source of SHA1RNDS4 when its producer is another kind of vector operation (ICX probes)
+      self.shaSrcBypassDelay = shaSrcBypassDelay
       # if > 0: a load whose address has a scaled index (scale 2, 4 or 8) or a base, an index and a displacement takes this many cycles
       # longer (the load uops of all instructions, whichever address register the dependency comes through)
       self.complexAddressLoadDelay = complexAddressLoadDelay
@@ -605,6 +612,15 @@ MicroArchConfigs['ICX'].lsdLineDelivery = True
 # reproduced: store-data and store-address waiters together start at 48 in all (model: 68), and the mixes of ALU uops and loads start 12 to 16
 # fillers later than in the model. RSWidth (160) stays as the overall cap.
 MicroArchConfigs['ICX'].schedulerQueues = (('0156', 84), ('2378', 46), ('49', 38))
+# Round 14 (perf, Xeon Gold 6314U, single-form chain probes, 82 loops, two passes each): an AES round (AESENC, AESDEC and their LAST forms)
+# next to another vector operation in a chain takes 2 cycles more per round trip than the latencies (AES and VPXOR 6.0 per pair, model 4.0; the
+# same with integer, shuffle and FP operations; AES rounds alone 3.0 per operation, as in the data): one cycle in each direction. SHA1RNDS4
+# takes 6.0 per operation through either register (data: 6 and 5), and 2 cycles more through its second source when another operation
+# produces it (fed by PADDD or SHA1NEXTE 9.0 per pair). AES and SHA probes within 5 %: 23 -> 52 of 56. Not reproduced: SHA256RNDS2 next to other
+# operations (7.0 per pair against 5.0), SHA1NEXTE through its source.
+MicroArchConfigs['ICX'].aesBypassDelay = 1
+MicroArchConfigs['ICX'].shaSrcBypassDelay = 2
+MicroArchConfigs['ICX'].regLatencyOverrides = (('SHA1RNDS4 (XMM, XMM, I8)', 6),)
 # Round 11 (perf, Core i7-12650H, window probes of the ADL-P real-loop diagnosis: two 120-cycle chains separated by N fillers that wait
 # for the first chain): waiting ALU/vector uops, loads and store uops fill separate queues (onsets at 88 ALU and 96 vector fillers, 72 loads, 64
 # store-data uops; ALU and load fillers together 136; fillers that do not wait cost nothing up to 192). Each size puts the model's

@@ -238,6 +238,10 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
             TP = perfData.get('TP')
             if uArchConfig.experimental and perfData.get('TP_MS'):
                TP = max(TP or 0, perfData['TP_MS'])
+            if instrData['string'] in dict(uArchConfig.regLatencyOverrides):
+               # MicroArchConfig.regLatencyOverrides: every register-to-register latency of the form
+               v = dict(uArchConfig.regLatencyOverrides)[instrData['string']]
+               latData = {k: (v if len(k) == 2 else l) for k, l in latData.items()}
             if sameReg:
                uops = perfData.get('uops_SR', uops)
                retireSlots = perfData.get('retSlots_SR', retireSlots)

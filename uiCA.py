@@ -218,6 +218,14 @@ FOLDED_SHIFT_RE = re.compile(r'^(SHL|SHR|SAR|SAL|ROL|ROR|SHLX|SHRX|SARX|RORX)[ _
 # the additional latency of an instruction for a register whose value was computed by the renamer (MicroArchConfig.foldedShiftDelay)
 FAST_ADD_RE = re.compile(r'^V?(ADD|SUB)(PS|PD|SS|SD)[ _]') # see MicroArchConfig.fastAddBypassDelay
 
+AES_RE = re.compile(r'^V?AES(ENC|DEC)(LAST)?[ _]') # see MicroArchConfig.aesBypassDelay
+
+def isAES(instrStr):
+   return AES_RE.match(instrStr) is not None
+
+def isVecOp(instrStr):
+   return ('XMM' in instrStr) or ('YMM' in instrStr) or ('ZMM' in instrStr)
+
 def isFastAdd(instrStr):
    return FAST_ADD_RE.match(instrStr) is not None
 
@@ -1414,10 +1422,15 @@ class Scheduler:
 
    def getReadyForDispatchCycle(self, clock, uop):
       opReadyCycle = -1
-      for renInpOp in uop.renamedInputOperands:
+      for inpIdx, renInpOp in enumerate(uop.renamedInputOperands):
          r = renInpOp.getReadyCycle()
          if r is None:
             return None
+         if (self.uArchConfig.shaSrcBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
+               and uop.prop.instr.instrStr.startswith('SHA1RNDS4') and not renInpOp.uop.prop.instr.instrStr.startswith('SHA1RNDS4')):
+            inp = uop.prop.inputOperands[inpIdx]
+            if isinstance(inp, RegOperand) and all(getattr(o, 'reg', None) != inp.reg for o in uop.prop.outputOperands):
+               r += self.uArchConfig.shaSrcBypassDelay
          if (uop.foldedInputs is not None) and any(o is renInpOp for o in uop.foldedInputs):
             r += getFoldedInputDelay(uop.prop.instr, self.uArchConfig)
          if self.uArchConfig.domainBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop):
@@ -1425,6 +1438,10 @@ class Scheduler:
             dc = vectorDomain(uop.prop.instr.instrStr)
             if dp and dc and (dp != dc):
                r += self.uArchConfig.domainBypassDelay
+         if (self.uArchConfig.aesBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop)
+               and isVecOp(renInpOp.uop.prop.instr.instrStr) and isVecOp(uop.prop.instr.instrStr)
+               and (isAES(renInpOp.uop.prop.instr.instrStr) != isAES(uop.prop.instr.instrStr))):
+            r += self.uArchConfig.aesBypassDelay
          if (self.uArchConfig.fastAddBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
                and (not uop.prop.isStoreDataUop) and isFastAdd(renInpOp.uop.prop.instr.instrStr) and not isFastAdd(uop.prop.instr.instrStr)):
             r += self.uArchConfig.fastAddBypassDelay
