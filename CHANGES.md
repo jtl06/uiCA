@@ -32,7 +32,7 @@ Not included in `-arch all`; selected with `-arch ZEN3`, `-arch ADL-P`, `-arch I
 
 **Alder Lake P-cores** (`ADL-P`): `81fee10` model, `86ce3ad` loop stream detector and loop-branch port, `8aa1dec` memory renaming, `b039cbd` zero-extending moves, `62cb662` renaming of loads into GPRs, `0c59225` cache-line limit for loads, LSD unrolling, `4e17992` store-forwarding delays, `26b48f6` measured throughput as a limit for microcoded instructions.
 
-**Ice Lake server** (`ICX`): `34769e5` model, `34c9bdd` store-forwarding delay, read-modify-write, `26b48f6` measured throughput for microcoded instructions.
+**Ice Lake server** (`ICX`): `34769e5` model, `34c9bdd` store-forwarding delay, read-modify-write, `26b48f6` measured throughput for microcoded instructions, `c421e94` three scheduler queues, `6f4722f` AES and SHA1RNDS4 bypass delays, `aced137` uop cache per set (round 14).
 
 **All three** (`a5ef6c2`): memory-renaming width rules, wider-load forwarding failure, value numbering through memory, shift-by-CL flags.
 
@@ -215,6 +215,57 @@ Measured and not changed:
   loops, all predicted too fast.
 - One multiply beside other ALU work costs more than the least-loaded port choice gives (one `mul` beside `cmov` or `imul`: +1.00 cycle);
   no rule reproduced the probes and the real loops together. As in round 12, how an operation gets its scheduler is the open question.
+
+### Round 14: ICX, three mechanisms measured with probes (`improve-r14`)
+
+Development data as in round 11 (1,029 development loops of the real-loop benchmark, measured on the Xeon Gold 6314U). Round 11 left
+239 of them outside 10 %, 207 predicted too fast. Each mechanism below was measured with probe loops on that machine and kept because it
+reproduces them; the commit messages have the measurements. Every new parameter is off by default, and no configuration other than ICX
+changes: the predictions of ZEN3 (17,569) and ADL-P (17,091) on their development, guard and gate loops are those of round 13.
+
+| Step (ICX, cumulative) | Commit | Source | Dev ≤10 % (per library) | loops ≤10 % | loops ≤5 % | MAPE |
+|---|---|---|---:|---:|---:|---:|
+| round 13 (= round 11 for ICX) | `ba47b19` | | 77.10 % | 790 | 579 | 7.54 % |
+| three scheduler queues: ALU and vector uops 84, loads and store-address uops 46, store-data uops 38 (`schedulerQueues`) | `c421e94` | 717 window probes | 80.95 % | 837 | 633 | 6.59 % |
+| an AES round next to another vector operation takes one cycle more in each direction (`aesBypassDelay` 1); `sha1rnds4` has latency 6 from both register inputs (`regLatencyOverrides`) and 2 cycles more on its second source (`shaSrcBypassDelay` 2) | `6f4722f` | 82 chain probes | 82.76 % | 850 | 641 | 6.42 % |
+| the uop cache holds a loop body per set: 64 sets of 6 entries, an overfilled set keeps 4 (`DSBSets`, `DSBSetWays`, `DSBSetRetain`) | `aced137` | 123 + 26 + 60 bodies | 84.29 % | 859 | 652 | 6.25 % |
+
+Against round 13: +7.19 points per library (95 % interval of the difference +3.8 to +11.2; 34 libraries better, 10 worse), 91 loops
+in, 22 out. Probes within 5 %: waiting uops in the window 184 -> 446 of 507; AES and SHA chains 23 -> 52 of 56; bodies larger than the
+uop cache, a batch predicted before it was measured, 11 -> 52 of 54.
+
+- **Scheduler queues.** Two independent multiply chains separated by N uops that wait for the first: the slowdown starts at 64 waiting
+  ALU or vector uops, 48 loads, 48 store-address uops and 36 store-data uops, and the kinds do not share one pool (the model had one of
+  160). The sizes are those of a sweep of the model against the probes. Side effect: 191 development predictions get faster (the model
+  picks other ports at issue when issue stops earlier), 136 of them away from the measurement.
+- **AES and SHA chains.** Transplanting the carried chains of the missed core-bound loops into probes puts the error of 14 loops in the
+  chain, all with AES rounds or `sha1rnds4`. The AES forms' own latencies are right; the error is a pair effect with any other vector
+  operation.
+- **Uop cache.** Straight-line bodies with the uop-cache and legacy-decoder uop counters. Blocks of 3 entries placed 4 KiB apart: two run
+  from the uop cache, three and more do not, the same blocks 4,160 bytes apart do. The model had no limit and was 8 to 48 % too fast on
+  larger bodies (SHA-256, Keccak, chacha20 in the development loops). The rule missed the line written in advance for one group of the
+  final batch by one loop (bodies of 360 to 439 entries: 9 of 11 within 5 %, two at -5.2 and -5.5 %; 440 entries and more: 35 of 35).
+
+Guards, within 10 % (round 13 -> round 14; 2,182 of 16,069 predictions change): dev13 86.8 -> 87.0, dev11 87.8 -> 88.0, holdout5 87.3 ->
+86.7, bhive1 (dev half) 89.1 -> 89.4, bhive3 88.1 -> 88.4; the accuracy table of wuica's gate: holdout7 85.9 -> 85.8, holdout8 86.0 (=),
+bhive5 89.8 -> 89.5, bhive6 88.6 -> 88.3. The held-out part of the real-loop benchmark was not scored again (ICX: once, after round 11).
+
+Measured and not changed:
+- Stores: data-waiting and address-waiting stores that alternate slow each other at 24 + 24. A limit per store port reproduces the
+  store-address side (onset 48 measured, 52 modeled) and not the store-data side (onset 56 to 60 measured; 52 with a limit of 30, 68
+  without).
+- An integer vector operation that reads a register last written by a zero idiom (`pxor x, x`) takes about 4 cycles on its other
+  input, however long ago the idiom ran (shuffles 2.5 on average). A rule reproduces 103 of 115 such probes; its three gained
+  development loops are on paths the probes do not cover, so it is not in.
+- A block with more than 18 uops in a 32-byte half is not in the uop cache; bodies of 7-byte NOPs run 9 % slower from the uop cache
+  than predicted (7-byte `mov` bodies do not).
+- Microcoded SHA instructions (`sha256msg1`, `sha256msg2`, `sha1msg2`) are 5 to 33 % too fast in the model; one isolated costs a cycle
+  more. `DSB_MS_Stall` 3 or 4 reproduces 15 or 9 of 33 probes (today 7).
+- Taken branches alternating between ports 6 and 0 fail the guard sets; 4K aliasing explains none of the 27 loops the diagnosis put in
+  that class, and it is not predictable from the code.
+- ADL-P: the hardware runs two taken loop branches per cycle when no chain holds the loop (a 3-uop loop 0.56 cycles, model 1.00). A
+  candidate with the branch on the less-used of ports 0 and 6 gives +0.28 points on ADL-P's development loops (interval -0.8 to +1.3);
+  not in.
 
 ## 3. Validation harness (`microbench/`)
 
