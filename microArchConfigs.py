@@ -594,6 +594,17 @@ MicroArchConfigs['ICX'].moveElimBlockedSlots = (3,)
 # the line delivery 2.01 on 12, 1.52 on one where only the last byte of the loop branch is in the next line). 72 front-end probes
 # (N long NOPs) are unchanged except two that touch a second line (2.00, 1.99; now 2.00, 2.00; before 1.50, 1.75).
 MicroArchConfigs['ICX'].lsdLineDelivery = True
+# Round 14 (perf, Xeon Gold 6314U, window probes: two independent 90-cycle imul chains separated by N fillers that wait for the first
+# chain; 717 loops, two passes each): waiting uops fill separate queues. The slowdown starts at 64 waiting ALU uops (alike for uops that
+# write a register, set only flags, can use only ports 0 and 6 or only port 5, and for vector uops behind a chain on port 5), at 48 loads, at
+# 48 store-address uops and at 36 store-data uops. Mixed half and half with ALU uops, loads start at 48 to 50 loads and store-data uops at 36
+# to 38, so they are not in the ALU uops' queue; loads and store-address uops together start at 48 in all (one queue); loads and store-data
+# uops together at 36 to 38 of each. Fillers that do not wait cost nothing up to the reorder buffer. The sizes are those of a sweep of the
+# model against the probes (the model counts the waiting uops of a queue, the chains' own included, and stops issue when a full issue group
+# would not fit): waiting probes below the onsets of the load and store buffers and the register files within 5 %: 184 -> 446 of 507. Not
+# reproduced: store-data and store-address waiters together start at 48 in all (model: 68), and the mixes of ALU uops and loads start 12 to 16
+# fillers later than in the model. RSWidth (160) stays as the overall cap.
+MicroArchConfigs['ICX'].schedulerQueues = (('0156', 84), ('2378', 46), ('49', 38))
 # Round 11 (perf, Core i7-12650H, window probes of the ADL-P real-loop diagnosis: two 120-cycle chains separated by N fillers that wait
 # for the first chain): waiting ALU/vector uops, loads and store uops fill separate queues (onsets at 88 ALU and 96 vector fillers, 72 loads, 64
 # store-data uops; ALU and load fillers together 136; fillers that do not wait cost nothing up to 192). Each size puts the model's
