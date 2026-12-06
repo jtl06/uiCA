@@ -398,7 +398,11 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # floating-point domain (vmaxps, vandps, vmulps, FMA, ...) arrives one cycle later in each direction: chains of 4 alternating
    # 'vpaddd'/'vmaxps', 'vpalignr'/'vmaxps' or 'vpalignr'/'vandps' take 8.0 cycles per iteration, 4 of one kind 4.0; integer shuffles,
    # shifts, blends and multiplies next to vpaddd: no delay. vperm2i128 forms a domain of its own ('vperm2i128' + 'vpaddd' twice: 12.95,
-   # latencies 3 + 1; 'vperm2i128' alone: 3). Loads, stores and moves have no domain.
+   # latencies 3 + 1; 'vperm2i128' alone: 3). Loads, stores and other moves have no domain.
+   # Shuffles, unpacks and immediate blends of floating-point vectors (shufps/pd, unpck*, blendps, movlhps, movhlps, movshdup, movsldup, movddup,
+   # insertps; xmm, ymm and memory-source forms, legacy and VEX) and movq between vector registers are integer-domain operations: 6.00 cycles
+   # per iteration in a chain with addps, 2.00 with paddd. blendpd, the variable blends and movss/movsd between vector registers are
+   # floating-point operations (4.00 with addps or addpd, 4.01 with paddd). See vectorDomain in uiCA.py.
    domainBypassDelay = 1,
    # perf, Ryzen 7 7735U (microbench lb/r9b.txt): a chain of K FMAs per iteration (independent iterations) takes 4.05, 5.07, 6.48, 10.09
    # and 18.86 cycles per iteration for K = 8, 10, 12, 16, 24 (latency 4, two FMA pipes: K/2 without a limit on the uops that wait): about

@@ -52,14 +52,22 @@ class UopProperties:
    def __str__(self):
       return 'UopProperties(ports: {}, in: {}, out: {}, lat: {})'.format(self.possiblePorts, self.inputOperands, self.outputOperands, self.latencies)
 
+# Shuffles, unpacks and immediate blends of floating-point vectors that are integer-domain operations on Zen 3 (mnemonics without a leading V).
+# BLENDPD and the variable blends are floating-point operations.
+INT_DOMAIN_FP_SHUFFLES = frozenset(('SHUFPS', 'SHUFPD', 'UNPCKLPS', 'UNPCKHPS', 'UNPCKLPD', 'UNPCKHPD', 'BLENDPS', 'MOVLHPS', 'MOVHLPS',
+                                    'MOVSHDUP', 'MOVSLDUP', 'MOVDDUP', 'INSERTPS'))
+
 @lru_cache(maxsize=None)
 def vectorDomain(instrStr):
-   # 'int' for vector integer instructions (P..., VP...), 'fp' for floating-point operations (..PS/PD/SS/SD, FMA), None otherwise
-   # (moves, loads, stores, conversions between register files; see MicroArchConfig.domainBypassDelay)
+   # 'int' for vector integer instructions (P..., VP...), MOVQ between vector registers and the shuffles in INT_DOMAIN_FP_SHUFFLES, 'fp' for
+   # floating-point operations (..PS/PD/SS/SD, FMA) and MOVSS/MOVSD between vector registers, None otherwise (other moves, loads, stores,
+   # conversions between register files; see MicroArchConfig.domainBypassDelay)
    m = instrStr.split(' ')[0]
    if not ('XMM' in instrStr or 'YMM' in instrStr): return None
    if m.startswith('V'): m = m[1:]
    if m.startswith('MOVQ') and instrStr.endswith('(XMM, XMM)'): return 'int' # MOVQ between two vector registers is an integer operation
+   if m.split('_')[0] in INT_DOMAIN_FP_SHUFFLES: return 'int'
+   if m.split('_')[0] in ('MOVSS', 'MOVSD') and not ('(M' in instrStr or ', M' in instrStr): return 'fp' # a merge into the destination register
    if m.startswith('MOV') or m.startswith('BROADCAST') or m.startswith('EXTRACT') or m.startswith('INSERT') or m.startswith('CVT'): return None
    if m.startswith('PERM2'): return 'xlane'
    if m.startswith('P'): return 'int'
