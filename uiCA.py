@@ -59,6 +59,7 @@ def vectorDomain(instrStr):
    m = instrStr.split(' ')[0]
    if not ('XMM' in instrStr or 'YMM' in instrStr): return None
    if m.startswith('V'): m = m[1:]
+   if m.startswith('MOVQ') and instrStr.endswith('(XMM, XMM)'): return 'int' # MOVQ between two vector registers is an integer operation
    if m.startswith('MOV') or m.startswith('BROADCAST') or m.startswith('EXTRACT') or m.startswith('INSERT') or m.startswith('CVT'): return None
    if m.startswith('PERM2'): return 'xlane'
    if m.startswith('P'): return 'int'
