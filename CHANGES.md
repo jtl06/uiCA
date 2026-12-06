@@ -178,6 +178,44 @@ Measured and not kept:
   ymm take 1.0 cycle each, not 1.27, when other vector work lies between them; fillers that are loads slow the window from 48 (load-queue
   stalls); the front-end probes (`f_*`) used a NOP with a displacement, which the op-cache field rule counts, and say nothing.
 
+### Round 13: ZEN3, three corrections measured with probes (`improve-r13`)
+
+Development data as in rounds 11 and 12 (961 development loops of the real-loop benchmark, Ryzen 7 7735U). Each correction was measured
+with hand-written probe loops (a carried chain of the instruction and one other, `dec`/`jnz`) and kept because it reproduces its probes;
+the commit messages have the measurements. None adds a parameter. No configuration other than ZEN3 changes: `vectorDomain` is read only
+where `domainBypassDelay` is not 0, which is ZEN3 alone, and the generated instruction data of the other CPUs are byte-identical.
+
+| Step (ZEN3) | Commit | Source | Dev ≤10 % (per library) | loops ≤10 % | loops ≤5 % | MAPE |
+|---|---|---|---:|---:|---:|---:|
+| round 12 | `aee92a7` | | 76.09 % | 717 | 538 | 7.55 % |
+| a prefetch is a load without an ALU uop (alone) | `d30a604` | 25 probes | 76.09 % | 719 | 542 | 7.48 % |
+| `movq xmm, xmm` is an integer-domain operation (alone) | `9ce2ba9` | 16 probes, all four encodings | 76.24 % | 719 | 544 | 7.48 % |
+| shuffles of floating-point vectors are integer-domain operations, scalar moves between vector registers floating-point ones (with the `movq` line) | `a28292c` | 233 probes | 76.05 % | 717 | 548 | 7.46 % |
+| all three | | | 76.05 % | 719 | 552 | 7.38 % |
+
+The share within 10 % does not move (89 predictions change, 10 loops in, 8 out; 51 of the 89 move toward the measurement and their mean
+error falls from 7.6 to 5.7 %): the corrections remove one-cycle delays that the hardware does not have from integer code that shuffles
+with `shufps` (random123 philox, blake3 sse2) and an ALU uop from loops with a prefetch (abseil lowlevelhash), and these loops were
+predicted too fast already. They are kept because the probes say the model was wrong, not for the development score. Probes within 5 %:
+prefetch 10 -> 25 of 25, `movq` 8 -> 16 of 16, shuffles and scalar moves 122 -> 223 of 233.
+
+Guards, within 10 % (round 12 -> round 13; 19 of 16,608 predictions change): dev13 85.0 (=), dev11 83.8 (=), holdout5 83.9 (=), bhive1
+(dev half) 89.5 (=), bhive3 89.2 (=); the accuracy table of wuica's gate: holdout7 85.6 (=), holdout8 86.4 (=), bhive5 88.5 -> 88.6,
+bhive6 89.4 -> 89.6, dogfood loops 81.0 (=). The held-out part of the real-loop benchmark was not scored again.
+
+The shuffles are listed by mnemonic in `INT_DOMAIN_FP_SHUFFLES` (`uiCA.py`): `shufps`, `shufpd`, `unpcklps`, `unpckhps`, `unpcklpd`,
+`unpckhpd`, `blendps`, `movlhps`, `movhlps`, `movshdup`, `movsldup`, `movddup`, `insertps`, in their xmm, ymm and memory-source forms,
+legacy and VEX. `blendpd` and the variable blends measure as floating-point operations and stay so.
+
+Measured and not changed:
+- Legacy `movss xmm, xmm` and `movsd xmm, xmm` have no dependency on the destination register in the data (two in a row: 2.00 cycles
+  measured, 1.00 predicted). The entry is the same in every configuration and in upstream uiCA.
+- `vmovss xmm, xmm, xmm` has latency 0 from its first source in the data (measured 1).
+- `mul` and `mulx` with an indexed memory operand have a third macro-op (two per iteration: 4.00 cycles against 2.00); 5 development
+  loops, all predicted too fast.
+- One multiply beside other ALU work costs more than the least-loaded port choice gives (one `mul` beside `cmov` or `imul`: +1.00 cycle);
+  no rule reproduced the probes and the real loops together. As in round 12, how an operation gets its scheduler is the open question.
+
 ## 3. Validation harness (`microbench/`)
 
 - `microbench/fuzz/`: random-loop generator, perf measurement, scoring (`fuzz_report.py`), held-out sets.
