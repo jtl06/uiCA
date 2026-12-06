@@ -47,6 +47,9 @@ class MicroArchConfig:
       self.fastPointerChasing = fastPointerChasing
       self.slow256BitMemAcc = slow256BitMemAcc # 256-bit memory load/store uops block the load/store units twice
       self.DSBBlockSize = DSBBlockSize
+      self.DSBSets = None # per-set uop-cache capacity: number of sets (None: off); see FrontEnd.__init__
+      self.DSBSetWays = 6 # 6-uop entries per set
+      self.DSBSetRetain = 0 # entries of an overfilled set that stay cached
       self.simplePortAssignment = simplePortAssignment # assign ports with equal probability
       # Experimental AMD support: only the back end is modeled. The front end is reduced to a dispatch-width limit (in macro-ops), uops are
       # assigned to the least-loaded applicable port, and ports are named with single letters (see portNames).
@@ -621,6 +624,17 @@ MicroArchConfigs['ICX'].schedulerQueues = (('0156', 84), ('2378', 46), ('49', 38
 MicroArchConfigs['ICX'].aesBypassDelay = 1
 MicroArchConfigs['ICX'].shaSrcBypassDelay = 2
 MicroArchConfigs['ICX'].regLatencyOverrides = (('SHA1RNDS4 (XMM, XMM, I8)', 6),)
+# Round 14 (perf, Xeon Gold 6314U, bodies of 512 to 6,144 NOPs or chain-free instructions of 2 to 8 bytes, with the uop-cache and
+# legacy-decoder uop counters): the uop cache holds a 64-byte block in one of 64 sets of 6 entries of 6 uops. Of blocks of 3 entries
+# placed 4 KiB apart two run from the uop cache, three, five and nine do not (9 to 27 entries in all), and five and nine such blocks
+# 4,160 bytes apart do (six loops; 32 sets of 12 and 16 of 24 do not match them); over 123 bodies the sets separate those that
+# run from the uop cache from those that do not with 1 error, a total of 384 entries with 8 (bodies of 5-byte instructions run out at 355
+# to 371 entries). An overfilled set keeps 4 entries (fitted on 55 bodies: 49 within 5 %). On 54 new bodies of real instruction mixes,
+# four passes each: within 5 % 52 (before 11); 440 entries and more 35 of 35, 360 to 439 entries 9 of 11 (two at -5.2 and -5.5 %).
+# Not modeled: a block with more than 18 uops in a 32-byte half is not cached; bodies of 7-byte NOPs run 9 % slower from the uop cache.
+MicroArchConfigs['ICX'].DSBSets = 64
+MicroArchConfigs['ICX'].DSBSetWays = 6
+MicroArchConfigs['ICX'].DSBSetRetain = 4
 # Round 11 (perf, Core i7-12650H, window probes of the ADL-P real-loop diagnosis: two 120-cycle chains separated by N fillers that wait
 # for the first chain): waiting ALU/vector uops, loads and store uops fill separate queues (onsets at 88 ALU and 96 vector fillers, 72 loads, 64
 # store-data uops; ALU and load fillers together 136; fillers that do not wait cost nothing up to 192). Each size puts the model's

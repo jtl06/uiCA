@@ -567,6 +567,35 @@ class FrontEnd:
                self.addNewCacheBlock(cacheBlock)
          else:
             self.findCacheableAddresses(cacheBlocksForFirstRound)
+            # per-set uop-cache capacity (MicroArchConfig.DSBSets): a 64-byte block of the body goes to the set its block index selects
+            # (counted from the body start; for a loop body without inner jumps this equals the address bits), its 6-uop entries count
+            # against DSBSetWays; in a set that needs more, only its first blocks (body order) up to DSBSetRetain entries stay cached
+            if self.uArchConfig.DSBSets is not None:
+               S, K = self.uArchConfig.DSBSets, self.uArchConfig.DSBSetWays
+               base = cacheBlocksForFirstRound[0][0].address // 64
+               demand, members = {}, {}
+               for cb in cacheBlocksForFirstRound:
+                  st = (cb[-1].address // 64 - base) % S
+                  demand[st] = demand.get(st, 0) + len(getDSBBlocks(cb))
+                  members.setdefault(st, []).append(cb)
+               missing = set()
+               for st, d in demand.items():
+                  if d <= K:
+                     continue
+                  used = 0
+                  for cb in members[st]:
+                     w = len(getDSBBlocks(cb))
+                     if used + w <= self.uArchConfig.DSBSetRetain:
+                        used += w
+                        continue
+                     missing.add(id(cb))
+               # the front end leaves the uop cache at the first missing block and returns only at the loop branch (as the model
+               # switches), so every block after the first missing one in body order is decoded too
+               hole = False
+               for cb in cacheBlocksForFirstRound:
+                  hole = hole or id(cb) in missing
+                  if hole:
+                     self.addressesInDSB -= {instrI.address for instrI in cb}
             for cacheBlock in cacheBlocksForFirstRound:
                self.addNewCacheBlock(cacheBlock)
             if self.alignmentOffset in self.addressesInDSB:
