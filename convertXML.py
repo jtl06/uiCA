@@ -284,6 +284,10 @@ def getGMPerfData(arch, XMLInstr, m, perfData, root):
          group = G['alu'] if (g is None or g >= 3) else G['int2'] if g == 2 else G['int1']
    ports = {}
    parts = [(G['load'], nLoad)] + (list(compute.items()) if compute is not None else [(group, k)]) + [(G['sta'], nStore), (G['std'], nStore)]
+   if wide and getattr(MicroArchConfigs[arch], 'gmSplitWideAB', False):
+      # a 256-bit form on the two FP ports takes one uop on each per instruction (probes: 4 vaddps ymm + 4 vpshufb run at 8.0 cycles,
+      # not 6.0)
+      parts = [x for pc, n in parts for x in ([(G['vec1'], n // 2), ('B', n // 2)] if (pc == G['vec2'] and n % 2 == 0) else [(pc, n)])]
    for pc, n in parts:
       if n: ports[pc] = ports.get(pc, 0) + n
    uops = sum(ports.values())

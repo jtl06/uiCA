@@ -1467,6 +1467,17 @@ class Scheduler:
             dc = vectorDomain(uop.prop.instr.instrStr)
             if dp and dc and (dp != dc):
                r += self.uArchConfig.domainBypassDelay
+         if self.uArchConfig.domainBypassDelayMap and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop):
+            pStr = renInpOp.uop.prop.instr.instrStr
+            dp = vectorDomain(pStr)
+            dc = vectorDomain(uop.prop.instr.instrStr)
+            if dp and dc and (dp != dc):
+               pm = pStr.split(' ')[0]
+               if pm.startswith('V'): pm = pm[1:]
+               for a, b, pre, d in self.uArchConfig.domainBypassDelayMap:
+                  if a == dp and b == dc and pm.startswith(pre):
+                     r += d
+                     break
          if (self.uArchConfig.aesBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop)
                and isVecOp(renInpOp.uop.prop.instr.instrStr) and isVecOp(uop.prop.instr.instrStr)
                and (isAES(renInpOp.uop.prop.instr.instrStr) != isAES(uop.prop.instr.instrStr))):

@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0,
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -120,6 +120,10 @@ class MicroArchConfig:
       # if > 0: additional latency when a vector instruction of the floating-point domain reads a value of the integer domain or vice
       # versa (see vectorDomain in uiCA.py)
       self.domainBypassDelay = domainBypassDelay
+      # ((producer domain, consumer domain, producer mnemonic prefix, cycles), ...): additional latency when a vector instruction of
+      # the consumer domain reads a value of the producer domain (vectorDomain in uiCA.py); the first matching entry applies, the
+      # prefix is matched without a leading 'V' ('' matches every producer); one value per direction, unlike domainBypassDelay
+      self.domainBypassDelayMap = domainBypassDelayMap
       # Register files (None: no limit). At most vecRegFileSize macro-ops that write a vector register (XMM/YMM/ZMM/MM), and at most
       # gprRegFileSize that write a general-purpose register, are in flight (issued and their register not yet freed); eliminated moves
       # do not count. A register is freed when its macro-op retires, and can be allocated again vecRegFreeDelay
@@ -675,8 +679,19 @@ MicroArchConfigs['ADL-E'].RSWidth = 256
 # Queues for waiting uops (issue stops when a queue has no room for a full issue group; counted by assigned port), from the window
 # probes (two 150-cycle imul chains with N waiting adds or loads between them): all 42 within 5 % for ALU 42-48 with loads 40-48 (7
 # without queues); the middle of that range. Port-bound probes shift slightly (112 -> 117 of 189 single-form and pair probes within
-# 5 %). Vector and store queues: not probed (no limit).
-MicroArchConfigs['ADL-E'].schedulerQueues = (('0156', 44), ('23', 44))
+# 5 %). Vector uops: one shared queue; with N independent waiting vector uops behind a chain, the onset is at 88 (vpaddd) to 96
+# (vaddps); sizes 86-96 reproduce 38 of 40 such probes, the middle of that range is used. Store queue: not probed (no limit).
+MicroArchConfigs['ADL-E'].schedulerQueues = (('0156', 44), ('23', 44), ('ABC', 91))
+# Of the waiting vector uops at most 26 are in the scheduler; younger ones wait in order (as for ZEN3's FP scheduler). Probes:
+# chains of dependent vector uops run 30-60 % slower than with one queue alone; 26 reproduces 16 of 26 of them (24: 10, 28: 14,
+# 30: 13), so the size is only roughly set.
+MicroArchConfigs['ADL-E'].fpSchedulerSize = 26
+MicroArchConfigs['ADL-E'].fpSchedulerPorts = 'ABC'
+# 256-bit FP add, mul, FMA, min, max and compares: one uop on each of the two FP ports (convertXML.py)
+MicroArchConfigs['ADL-E'].gmSplitWideAB = True
+# Vector domain crossings (alternating chains): FP -> vector integer 3 cycles, 2 when the producer is a mulps; vector integer -> FP 0.
+# Not probed: other FP producers (they take 3). An andps result reaches paddd without the delay (one probe); not modeled.
+MicroArchConfigs['ADL-E'].domainBypassDelayMap = (('fp', 'int', 'MULPS', 2), ('fp', 'int', '', 3))
 MicroArchConfigs['ADL-E'].loadPorts = '23'
 MicroArchConfigs['ADL-E'].storeAddrPorts = '78'
 # '4' and '9': uiCA pairs two stores to one 64-byte line (probes: 2 stores per cycle to one line, 1 to different lines)
@@ -697,5 +712,6 @@ MicroArchConfigs['ADL-E'].memoryRenaming = 'latency'
 # register reproduced 27 more probes and lost 26 (ptest/vtestps loops,
 # cmov and inc mixes), so it was left out.
 MicroArchConfigs['ADL-E'].fastAddBypassDelay = None
-MicroArchConfigs['ADL-E'].vecRegFileSize = None
+# Probes: N independent vector writers behind a chain slow down from between 176 and 192; 182-196 reproduce 18 of 18
+MicroArchConfigs['ADL-E'].vecRegFileSize = 189
 MicroArchConfigs['ADL-E'].gprRegFileSize = None
