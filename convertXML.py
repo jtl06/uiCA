@@ -199,6 +199,117 @@ def crossesDomains(XMLInstr, latNode):
    d1, d2 = domain(latNode.attrib['start_op']), domain(latNode.attrib['target_op'])
    return (d1 is not None) and (d2 is not None) and (d1 != d2)
 
+
+# Gracemont (ADL-E): uops.info has uop counts, throughputs and latencies but no ports; the ports are synthesized here from the operands and
+# gm_ports.json (see that file). uops.info's ADL-E 'uops' is the fused count: a load-op form or a store counts 1, a 256-bit form 2 (two
+# 128-bit halves).
+GM_STATE = {}
+GM_PURE_LOAD_STORE_CATEGORIES = ('DATAXFER', 'PREFETCH', 'POP', 'PUSH')
+
+def gmOperands(XMLInstr):
+   memOps = [o for o in XMLInstr.iter('operand') if o.attrib.get('type') == 'mem']
+   regOps = [o for o in XMLInstr.iter('operand') if o.attrib.get('type') == 'reg']
+   memR = any(o.attrib.get('r') == '1' for o in memOps)
+   memW = any(o.attrib.get('w') == '1' for o in memOps)
+   vec = any('MM' in (o.text or '') for o in regOps)
+   wide = any('YMM' in (o.text or '') for o in regOps) or any(o.attrib.get('width') == '256' for o in memOps)
+   return memOps, memR, memW, vec, wide
+
+def gmTPs(m):
+   return [float(m.attrib[a]) for a in ('TP_unrolled', 'TP_loop') if a in m.attrib]
+
+def gmGroupSizes(arch, root):
+   """(iclass, vec, wide) -> port-group size from the register forms without microcode: round(uops / throughput)"""
+   sizes = {}
+   for XMLInstr in root.iter('instruction'):
+      for a in XMLInstr.iter('architecture'):
+         if a.attrib['name'] != arch: continue
+         m = a.find('./measurement')
+         if m is None: continue
+         memOps, memR, memW, vec, wide = gmOperands(XMLInstr)
+         TPs = gmTPs(m)
+         if memOps or not TPs or int(m.attrib.get('uops_MS', 0)) or min(TPs) <= 0: continue
+         g = int(round(max(1, int(m.attrib.get('uops', 1))) / min(TPs)))
+         sizes.setdefault((XMLInstr.attrib['iclass'], vec, wide), []).append(g)
+   return {k: max(set(v), key=v.count) for k, v in sizes.items()}
+
+def gmRuleMatch(rule, XMLInstr, vec):
+   import re
+   for key in ('iclass', 'category', 'extension'):
+      if key in rule and XMLInstr.attrib.get(key) not in rule[key]: return False
+   if ('vec' in rule) and (rule['vec'] != vec): return False
+   if ('re' in rule) and not re.search(rule['re'], XMLInstr.attrib['string']): return False
+   return True
+
+def getGMPerfData(arch, XMLInstr, m, perfData, root):
+   import json
+   st = GM_STATE.get(arch)
+   if st is None:
+      st = GM_STATE[arch] = {'table': json.load(open(MicroArchConfigs[arch].gmPortTable)), 'sizes': gmGroupSizes(arch, root)}
+   T = st['table']; G = T['groups']
+   category = XMLInstr.attrib['category']
+   memOps, memR, memW, vec, wide = gmOperands(XMLInstr)
+   halves = 2 if wide else 1
+   fused = max(1, int(m.attrib.get('uops', 1)))
+   uopsMS = int(m.attrib.get('uops_MS', 0))
+   pure = (category in GM_PURE_LOAD_STORE_CATEGORIES) and not (memR and memW)
+   nLoad = halves if memR else 0
+   nStore = halves if memW else 0
+   if category in ('NOP', 'WIDENOP'):
+      k = 0
+      nLoad = nStore = 0  # 'nop dword ptr [rax]' does not access memory (probes: 5 per cycle, like one-byte NOPs)
+   elif memOps and pure:
+      k = 0
+   else:
+      k = fused
+   rule = next((r for r in T['rules'] if gmRuleMatch(r, XMLInstr, vec)), None)
+   compute = None
+   if rule is not None:
+      if 'compute' in rule:  # {group or port string: uops}: replaces the compute uops (load and store uops still come from the operands)
+         compute = {G.get(g, g): n for g, n in rule['compute'].items()}
+      else:
+         group = G.get(rule['ports'], rule['ports'])
+         if 'uops' in rule: k = rule['uops']
+      if 'retSlots' in rule: fused = rule['retSlots']
+   else:
+      g = None
+      TPs = gmTPs(m)
+      if (not memOps) and TPs and not uopsMS and min(TPs) > 0:
+         g = int(round(fused / min(TPs)))
+      if g is None:
+         g = st['sizes'].get((XMLInstr.attrib['iclass'], vec, wide))
+      if vec:
+         group = G['vec3'] if (g is None or g >= 3) else G['vec2'] if g == 2 else G['vec1']
+      else:
+         group = G['alu'] if (g is None or g >= 3) else G['int2'] if g == 2 else G['int1']
+   ports = {}
+   parts = [(G['load'], nLoad)] + (list(compute.items()) if compute is not None else [(group, k)]) + [(G['sta'], nStore), (G['std'], nStore)]
+   for pc, n in parts:
+      if n: ports[pc] = ports.get(pc, 0) + n
+   uops = sum(ports.values())
+   perfData['ports'] = ports
+   perfData['uops'] = uops
+   perfData['retSlots'] = fused
+   perfData['uopsMITE'] = max(1, fused - uopsMS)
+   perfData['uopsMS'] = uopsMS
+   for s in ('_I', '_SR'):
+      if ('uops' + s) in perfData:
+         if (s == '_SR') and (perfData['uops_SR'] == 0):
+            perfData['ports_SR'] = {}
+         else:
+            perfData['ports' + s] = dict(ports); perfData['uops' + s] = uops
+            perfData['retSlots' + s] = fused; perfData['uopsMITE' + s] = max(1, fused - uopsMS)
+   TPs = gmTPs(m)
+   if TPs and (category not in ['COND_BR', 'UNCOND_BR', 'CALL', 'RET']) and ('divC' not in perfData):
+      pcs = list(ports.items())
+      bound = fused / float(MicroArchConfigs[arch].issueWidth)
+      for mask in range(1, 1 << len(pcs)):
+         union = set(p for i, (pc, _) in enumerate(pcs) if mask & (1 << i) for p in pc)
+         bound = max(bound, sum(n for pc, n in pcs if set(pc) <= union) / float(len(union)))
+      if (min(TPs) >= 1.0) and (min(TPs) > 1.3 * bound):
+         perfData['TP'] = round(min(TPs), 2)
+   return perfData
+
 def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
    iclass = XMLInstr.attrib['iclass']
    category = XMLInstr.attrib['category']
@@ -433,6 +544,9 @@ def main():
                      perfData['ports_I'] = perfData['ports']
                elif perfData.get('uops'+iSuffix, -1) == 0:
                   perfData['ports'+iSuffix] = {}
+
+            if getattr(MicroArchConfigs[archNode.attrib['name']], 'gmPortTable', None):
+               perfData = getGMPerfData(archNode.attrib['name'], XMLInstr, measurementNode, perfData, root)
 
             macroFusible = measurementNode.attrib.get('macro_fusible')
             if macroFusible is not None:

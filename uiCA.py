@@ -1347,7 +1347,7 @@ class Scheduler:
                port = uop.prop.possiblePorts[0]
             elif self.uArchConfig.simplePortAssignment:
                port = random.choice(uop.prop.possiblePorts)
-            elif self.uArchConfig.isAMD:
+            elif self.uArchConfig.isAMD or (self.uArchConfig.portAssignment == 'leastLoaded'):
                # least-loaded applicable port; ties are broken in favor of the port that was not used for the longest time
                port = min(uop.prop.possiblePorts, key=lambda p: (self.portUsage[p], self.portLastAssigned[p]))
                self.nPortsAssigned += 1

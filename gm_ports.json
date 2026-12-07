@@ -1,0 +1,478 @@
+{
+ "comment": "Gracemont (ADL-E) port table for convertXML.py getGMPerfData. Groups are port strings (hex names). Rules are tried in order; a rule matches if every given key matches (iclass / category / extension: lists; vec: true for vector forms; re: regular expression on the uops.info string). 'ports' is a group name or a port string; 'uops' (optional) overrides the number of compute uops. Without a rule, the group follows from the register form's throughput: 4 -> alu, 2 -> int2, 1 -> int1 (integer); 3 -> vec3, 2 -> vec2, 1 -> vec1 (vector). 'compute' ({group or port string: uops}) replaces the compute uops instead; 'retSlots' sets the issue slots; 'note' gives the measurements (Core i7-12650H E-core, cycles per loop iteration). Jumps: jcc on 'DE', jmp and taken branches on 'D' (two jump ports that take no ALU slot).",
+ "groups": {
+  "alu": "0156",
+  "int2": "01",
+  "int1": "1",
+  "vec3": "ABC",
+  "vec2": "AB",
+  "vec1": "A",
+  "load": "23",
+  "sta": "78",
+  "std": "49",
+  "jcc": "DE",
+  "jmp": "D"
+ },
+ "rules": [
+  {
+   "iclass": [
+    "JB",
+    "JBE",
+    "JL",
+    "JLE",
+    "JNB",
+    "JNBE",
+    "JNL",
+    "JNLE",
+    "JNO",
+    "JNP",
+    "JNS",
+    "JNZ",
+    "JO",
+    "JP",
+    "JS",
+    "JZ",
+    "JRCXZ"
+   ],
+   "category": [
+    "COND_BR"
+   ],
+   "ports": "DE",
+   "note": "not-taken and taken jcc take no ALU slot; two jump ports (about 2 branches per cycle in runs of 8-12 jcc)"
+  },
+  {
+   "iclass": [
+    "JMP"
+   ],
+   "category": [
+    "UNCOND_BR"
+   ],
+   "re": "Rel(8|32)",
+   "ports": "D",
+   "note": "16 adds + taken jmp = 4.5 = (16 adds + 2 loop-control slots) / 4: a taken jmp takes no ALU slot"
+  },
+  {
+   "iclass": [
+    "CMOVB",
+    "CMOVBE",
+    "CMOVL",
+    "CMOVLE",
+    "CMOVNB",
+    "CMOVNBE",
+    "CMOVNL",
+    "CMOVNLE",
+    "CMOVNO",
+    "CMOVNP",
+    "CMOVNS",
+    "CMOVNZ",
+    "CMOVO",
+    "CMOVP",
+    "CMOVS",
+    "CMOVZ"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b)",
+   "ports": "alu",
+   "uops": 2,
+   "note": "4 cmov + 12 adds 5.51, 8 cmov + 8 adds 6.51, 8 cmov + 4 adds 5.72: 2 ALU slots, 1 retired uop"
+  },
+  {
+   "iclass": [
+    "INC",
+    "DEC"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b)",
+   "ports": "alu",
+   "uops": 2,
+   "note": "8 inc, chained or independent, 6.50; 8 dec 6.51: 2 ALU slots (1 when the previous flags writer is an inc/dec)"
+  },
+  {
+   "iclass": [
+    "ADC",
+    "SBB"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b).*, R(8l|8h|16|32|64)\\)",
+   "ports": "alu",
+   "uops": 2,
+   "note": "6 adc or sbb with a register source 5.06: 2 ALU slots"
+  },
+  {
+   "iclass": [
+    "ADC",
+    "SBB"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b).*, (0|I8|I16|I32)\\)",
+   "ports": "alu",
+   "uops": 1,
+   "note": "6 adc or sbb with an immediate (0 included) 3.51: one ALU slot"
+  },
+  {
+   "iclass": [
+    "ROL",
+    "ROR"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b)",
+   "ports": "alu",
+   "uops": 2,
+   "note": "6 rol 5.01: 2 ALU slots"
+  },
+  {
+   "iclass": [
+    "SHL",
+    "SHR",
+    "SAR"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b).*, CL\\)",
+   "ports": "alu",
+   "uops": 2,
+   "note": "6 shifts by cl 5.09: 2 ALU slots"
+  },
+  {
+   "iclass": [
+    "LEA"
+   ],
+   "re": "^LEA_(B_I_D8|B_I_D32|B_IS_D8|B_IS_D32|IS_D32|I_D32) \\((R32|R64)\\)",
+   "compute": {
+    "1": 1,
+    "alu": 1
+   },
+   "note": "scaled or 3-part lea: 2 + 12 adds 4.50, 4 alone 4.0, 4 + 4 of two scaled forms 8.0: one uop on the scaled-lea port (1 per cycle) plus one ALU slot"
+  },
+  {
+   "iclass": [
+    "POPCNT",
+    "TZCNT",
+    "LZCNT"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b)",
+   "ports": "0",
+   "note": "4 popcnt + 4 scaled lea 4.0 (not the scaled-lea port); 8 imul + 4 popcnt 6.31 (one of the imul ports); 8 popcnt 8.0; tzcnt or lzcnt + popcnt (4 + 4) 8.0: one unit"
+  },
+  {
+   "iclass": [
+    "ADD",
+    "SUB",
+    "AND",
+    "OR",
+    "XOR",
+    "ADC",
+    "SBB"
+   ],
+   "re": "\\((AL|AX|EAX|RAX), I(8|16|32)\\)",
+   "ports": "alu",
+   "note": "8 forms + loop control 3.60 (issue-bound): uops.info's throughput of 0.5 for the accumulator forms is a chain artifact"
+  },
+  {
+   "iclass": [
+    "CDQE"
+   ],
+   "ports": "alu",
+   "note": "8 cdqe + loop control 3.60 (issue-bound)"
+  },
+  {
+   "iclass": [
+    "ADD",
+    "SUB",
+    "AND",
+    "OR",
+    "XOR",
+    "MOV"
+   ],
+   "re": "^(?!.*\\bM(8|16|32|64)\\b).*R8h",
+   "ports": "alu",
+   "note": "high-byte forms are plain ALU (6 xor or mov 2.80, 8 add 3.60: issue-bound)"
+  },
+  {
+   "iclass": [
+    "MOVSX",
+    "MOVSXD"
+   ],
+   "re": "^MOVSXD? \\(R(32|64), M(8|16|32)\\)",
+   "ports": "alu",
+   "uops": 1
+  },
+  {
+   "iclass": [
+    "MOVBE"
+   ],
+   "re": "^MOVBE \\(R32, M32\\)",
+   "ports": "alu",
+   "uops": 1
+  },
+  {
+   "iclass": [
+    "MOV"
+   ],
+   "re": "^MOV \\(M8, R8h\\)",
+   "ports": "alu",
+   "uops": 1
+  },
+  {
+   "iclass": [
+    "ADC",
+    "SBB"
+   ],
+   "re": "^(ADC|SBB) \\(R(32|64), M(32|64)\\)",
+   "ports": "alu",
+   "uops": 2
+  },
+  {
+   "iclass": [
+    "VBROADCASTSS",
+    "VBROADCASTSD",
+    "VPBROADCASTD",
+    "VBROADCASTI128"
+   ],
+   "re": "^(VBROADCASTSS \\(YMM, M32\\)|VBROADCASTSD \\(YMM, M64\\)|VPBROADCASTD \\(YMM, M32\\)|VBROADCASTI128 \\(YMM, M128\\))",
+   "ports": "vec3",
+   "uops": 1
+  },
+  {
+   "iclass": [
+    "CMP"
+   ],
+   "re": "^CMP \\(M(8|16|32|64), (R8l|R8h|R16|R32|R64|I8|I16|I32|0)\\)",
+   "ports": "0",
+   "uops": 1,
+   "note": "cmp [m], r/i shares the popcnt unit (8 + 8 with popcnt 16.0, with any other 1-per-cycle form 8.0): port 0, with imul"
+  },
+  {
+   "iclass": [
+    "MOVD",
+    "MOVQ",
+    "VMOVD",
+    "VMOVQ",
+    "PMOVMSKB",
+    "VPMOVMSKB",
+    "PEXTRB",
+    "PEXTRW",
+    "PEXTRD",
+    "PEXTRQ",
+    "VPEXTRB",
+    "VPEXTRW",
+    "VPEXTRD",
+    "VPEXTRQ"
+   ],
+   "re": "^\\S+ \\(R(32|64), (X|Y)?MM",
+   "compute": {
+    "A": 1,
+    "1": 1
+   }
+  },
+  {
+   "iclass": [
+    "MOVD",
+    "MOVQ",
+    "VMOVD",
+    "VMOVQ",
+    "PINSRB",
+    "PINSRW",
+    "PINSRD",
+    "PINSRQ",
+    "VPINSRB",
+    "VPINSRW",
+    "VPINSRD",
+    "VPINSRQ"
+   ],
+   "re": "(MM, R(32|64)\\)|, R(32|64), I8\\))",
+   "compute": {
+    "A": 1,
+    "1": 1
+   }
+  },
+  {
+   "iclass": [
+    "PTEST",
+    "VPTEST"
+   ],
+   "re": "\\(XMM, XMM\\)",
+   "compute": {
+    "B": 1,
+    "1": 1
+   }
+  },
+  {
+   "iclass": [
+    "VPTEST"
+   ],
+   "re": "\\(YMM, YMM\\)",
+   "compute": {
+    "ABC": 2,
+    "B": 1,
+    "1": 1
+   }
+  },
+  {
+   "iclass": [
+    "PSHUFB",
+    "VPSHUFB"
+   ],
+   "ports": "B",
+   "re": "^(?!.*\\bM(8|16|32|64|128|256)\\b)"
+  },
+  {
+   "iclass": [
+    "PMULLD",
+    "VPMULLD"
+   ],
+   "ports": "A",
+   "uops": 2,
+   "re": "\\(XMM, XMM(, XMM)?\\)"
+  },
+  {
+   "iclass": [
+    "VPMULLD"
+   ],
+   "ports": "A",
+   "uops": 4,
+   "re": "\\(YMM, YMM, YMM\\)"
+  },
+  {
+   "iclass": [
+    "VPERMD",
+    "VPERMQ",
+    "VPERM2I128",
+    "VPERMPD"
+   ],
+   "re": "^\\S+ \\(YMM, YMM, (YMM|I8)",
+   "compute": {
+    "A": 2,
+    "C": 2
+   }
+  },
+  {
+   "iclass": [
+    "COMISS",
+    "UCOMISS",
+    "COMISD",
+    "UCOMISD",
+    "VCOMISS",
+    "VUCOMISS",
+    "VCOMISD",
+    "VUCOMISD"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "compute": {
+    "B": 1,
+    "1": 1
+   },
+   "note": "vector compare to flags: one uop on B and one on the vector-to-integer transfer port 1, shared with scaled lea (8 + 8 = 16.0). 4 ucomiss + 4 cvtdq2ps 4.0, + 8 addps 6.0, with sha256msg2 8.0; 4 movmskps + 4 ucomiss 8.0; 4 + 16 cmp 5.5. Measured: ucomiss, comiss, vcomiss, vucomiss and the double-precision forms"
+  },
+  {
+   "iclass": [
+    "VTESTPS",
+    "VTESTPD"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "compute": {
+    "B": 1,
+    "1": 1
+   },
+   "note": "xmm: B + port 1 (4 vtestps + 4 cvt 4.0, + 4 ucomiss 8.0); ymm (2 fused uops): still one B and one port-1 uop (2 vtestps ymm + 4 adds 3.0, + 4 ucomiss 6.4, + 16 cmp 5.0); vtestpd xmm and ymm the same"
+  },
+  {
+   "iclass": [
+    "MOVMSKPS",
+    "MOVMSKPD",
+    "VMOVMSKPS",
+    "VMOVMSKPD"
+   ],
+   "compute": {
+    "A": 1,
+    "1": 1
+   },
+   "note": "A (4 movmskps + 4 cvt 8.0) + port 1 (4 movmskps + 4 ucomiss 8.0, + 16 cmp 5.5); xmm and ymm sources, 1 fused uop"
+  },
+  {
+   "iclass": [
+    "CVTSI2SS",
+    "CVTSI2SD",
+    "VCVTSI2SS",
+    "VCVTSI2SD"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "compute": {
+    "A": 1,
+    "1": 1
+   },
+   "note": "GPR source: A (4 cvtsi2ss + 4 cvt 8.0) + port 1 (+ 4 ucomiss 8.0, + 16 cmp 5.5); r32 and r64"
+  },
+  {
+   "iclass": [
+    "CVTTSS2SI",
+    "CVTTSD2SI",
+    "CVTSS2SI",
+    "CVTSD2SI",
+    "VCVTTSS2SI",
+    "VCVTTSD2SI",
+    "VCVTSS2SI",
+    "VCVTSD2SI"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "compute": {
+    "A": 1,
+    "1": 1
+   },
+   "note": "GPR destination: A (4 cvttss2si + 4 cvt 8.0) + port 1 (+ 4 ucomiss 8.0, + 16 cmp 5.5)"
+  },
+  {
+   "iclass": [
+    "SHA1MSG1",
+    "SHA1MSG2",
+    "SHA1NEXTE",
+    "SHA256MSG1",
+    "SHA256MSG2"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "ports": "B",
+   "note": "with cvtdq2ps 4.0, with ucomiss 8.0, no port-1 uop (+ 16 cmp 4.5); sha1rnds4 and sha256rnds2 stay on A"
+  },
+  {
+   "iclass": [
+    "RCPPS",
+    "RSQRTPS",
+    "VRCPPS",
+    "VRSQRTPS"
+   ],
+   "re": "\\(XMM, XMM\\)",
+   "compute": {
+    "A": 2
+   },
+   "note": "occupies A for 2 cycles: 4 vrcpps + 4 cvt 12.0, 4 vrsqrtps + 4 cvt 12.0; 1 fused uop"
+  },
+  {
+   "iclass": [
+    "VRCPPS",
+    "VRSQRTPS"
+   ],
+   "re": "\\(YMM, YMM\\)",
+   "compute": {
+    "A": 4
+   },
+   "note": "two halves of the xmm form (4.0 cycles per instruction)"
+  },
+  {
+   "iclass": [
+    "BLENDVPS"
+   ],
+   "re": "^(?!.*\\bM\\d)",
+   "compute": {
+    "AB": 2
+   },
+   "note": "legacy blendvps: 1 fused uop, 1 per cycle alone, but 6.0-6.25 with 4 cvtdq2ps (A), 4 ucomiss (B) or 4 addps (AB): 2 cycles of an AB port"
+  },
+  {
+   "category": [
+    "COND_BR"
+   ],
+   "ports": "jcc"
+  },
+  {
+   "category": [
+    "UNCOND_BR",
+    "CALL",
+    "RET"
+   ],
+   "ports": "jmp"
+  }
+ ]
+}

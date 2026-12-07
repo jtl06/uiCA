@@ -659,3 +659,43 @@ MicroArchConfigs['ADL-P'].vecRegFreeDelay = 10
 # Round 11 (ADL-P diagnosis, window probe: N 'lea r, [r13+r14]' fillers): slower from 192 fillers (127.2); 232 in-flight GPR writers put
 # the model's onset there (128.0; past it about 4 % low). Documented: 280 integer registers.
 MicroArchConfigs['ADL-P'].gprRegFileSize = 232
+
+
+# Gracemont (Alder Lake E-core): back end from throughput probes on a Core i7-12650H E-core (CPUs 12-15, perf
+# 'cpu_atom'); instruction data from uops.info ADL-E (uop counts, throughputs, latencies; no ports: they are synthesized in convertXML.py
+# from gm_ports.json). Not modeled: the front end (loops of up to 64 fused uops are delivered at the issue width, which the probes show for
+# loops of at most 32 bytes); larger loops use the inherited decoder settings.
+MicroArchConfigs['ADL-E'] = copy.deepcopy(MicroArchConfigs['ADL-P'])
+MicroArchConfigs['ADL-E'].name = 'ADL-E'
+MicroArchConfigs['ADL-E'].gmPortTable = 'gm_ports.json'
+MicroArchConfigs['ADL-E'].portAssignment = 'leastLoaded'
+MicroArchConfigs['ADL-E'].issueWidth = 5        # probes: N one-byte NOPs + dec/jnz = (N+2)/5 cycles for N = 4..24
+MicroArchConfigs['ADL-E'].RBWidth = 256          # probes: two 150-cycle chains overlap up to 208 NOPs between them, not at 224
+MicroArchConfigs['ADL-E'].RSWidth = 256
+# Queues for waiting uops (issue stops when a queue has no room for a full issue group; counted by assigned port), from the window
+# probes (two 150-cycle imul chains with N waiting adds or loads between them): all 42 within 5 % for ALU 42-48 with loads 40-48 (7
+# without queues); the middle of that range. Port-bound probes shift slightly (112 -> 117 of 189 single-form and pair probes within
+# 5 %). Vector and store queues: not probed (no limit).
+MicroArchConfigs['ADL-E'].schedulerQueues = (('0156', 44), ('23', 44))
+MicroArchConfigs['ADL-E'].loadPorts = '23'
+MicroArchConfigs['ADL-E'].storeAddrPorts = '78'
+# '4' and '9': uiCA pairs two stores to one 64-byte line (probes: 2 stores per cycle to one line, 1 to different lines)
+MicroArchConfigs['ADL-E'].storeDataPorts = '49'
+MicroArchConfigs['ADL-E'].fusiblePorts = '2378'
+# Probes: one taken branch per cycle, on a jump port that takes no ALU slot (16 adds + taken jmp: 4.5 cycles)
+MicroArchConfigs['ADL-E'].takenBranchPort = 'D'
+MicroArchConfigs['ADL-E'].loadLatency = 4        # probe: 'mov rax, [rdi+rax]' chain 4 cycles per link (uops.info ADL-E: 4)
+MicroArchConfigs['ADL-E'].IDQWidth = 64
+MicroArchConfigs['ADL-E'].LSDEnabled = True
+MicroArchConfigs['ADL-E'].LSDUnrolling = {n: 5 for n in range(1, 65)}
+MicroArchConfigs['ADL-E'].renameImmediateFolding = False
+# Probes: chained 'mov [rsi+8k], rax; mov rax, [rsi+8k]' issue- or store-bound (4 pairs 2.02, 8 pairs 4.08; 24 / 48 without
+# renaming); RMW to one address 1.18 per iteration; ADL-P's renaming rules (GPR data) reproduce 10 more memory probes and change no other
+# probe.
+MicroArchConfigs['ADL-E'].memoryRenaming = 'latency'
+# Not modeled: partial flags writers (inc, dec, rol, bt) chaining through the flags (9 inc + dec = 10.0 cycles); treating the flags as one
+# register reproduced 27 more probes and lost 26 (ptest/vtestps loops,
+# cmov and inc mixes), so it was left out.
+MicroArchConfigs['ADL-E'].fastAddBypassDelay = None
+MicroArchConfigs['ADL-E'].vecRegFileSize = None
+MicroArchConfigs['ADL-E'].gprRegFileSize = None
