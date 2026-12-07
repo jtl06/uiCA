@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(),
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -124,6 +124,9 @@ class MicroArchConfig:
       # the consumer domain reads a value of the producer domain (vectorDomain in uiCA.py); the first matching entry applies, the
       # prefix is matched without a leading 'V' ('' matches every producer); one value per direction, unlike domainBypassDelay
       self.domainBypassDelayMap = domainBypassDelayMap
+      # ((instruction string, latency), ...): the latency between a general-purpose register operand and a vector register operand
+      # of these forms (either direction); their other latencies are kept (instructions.py)
+      self.gprVecLatencyOverrides = gprVecLatencyOverrides
       # Register files (None: no limit). At most vecRegFileSize macro-ops that write a vector register (XMM/YMM/ZMM/MM), and at most
       # gprRegFileSize that write a general-purpose register, are in flight (issued and their register not yet freed); eliminated moves
       # do not count. A register is freed when its macro-op retires, and can be allocated again vecRegFreeDelay
@@ -689,9 +692,44 @@ MicroArchConfigs['ADL-E'].fpSchedulerSize = 26
 MicroArchConfigs['ADL-E'].fpSchedulerPorts = 'ABC'
 # 256-bit FP add, mul, FMA, min, max and compares: one uop on each of the two FP ports (convertXML.py)
 MicroArchConfigs['ADL-E'].gmSplitWideAB = True
-# Vector domain crossings (alternating chains): FP -> vector integer 3 cycles, 2 when the producer is a mulps; vector integer -> FP 0.
-# Not probed: other FP producers (they take 3). An andps result reaches paddd without the delay (one probe); not modeled.
-MicroArchConfigs['ADL-E'].domainBypassDelayMap = (('fp', 'int', 'MULPS', 2), ('fp', 'int', '', 3))
+# Vector domain crossings (alternating chains): FP -> vector integer 3 cycles (addps, addss, maxps, cmpps, FMA, roundps), 2 from mulps
+# and mulpd, 0 from the FP logic ops (andps, andnps, orps, xorps, andpd); vector integer -> FP 0 (seven consumers). Other FP producers
+# (mulss, mulsd, divps, ...) were not probed and take 3.
+MicroArchConfigs['ADL-E'].domainBypassDelayMap = (('fp', 'int', 'MULP', 2), ('fp', 'int', 'AND', 0), ('fp', 'int', 'OR', 0),
+                                                  ('fp', 'int', 'XOR', 0), ('fp', 'int', '', 3))
+# GPR <-> vector crossings: every measured round trip is 10 cycles (vmovq, vmovd, movq, vpinsrq, vpextrq/d, vpmovmskb, vmovmskps,
+# vcvttss2si in any pairing), 11 with vcvtsi2ss into the vector register (uops.info: 9 each way). Only the round trip can be measured;
+# it is split 5 + 5. VEX/legacy and 32/64-bit twins of the measured forms take the same values.
+MicroArchConfigs['ADL-E'].gprVecLatencyOverrides = (
+                                                    ('MOVQ (XMM, R64)', 5),
+                                                    ('VMOVQ (XMM, R64)', 5),
+                                                    ('MOVD (XMM, R32)', 5),
+                                                    ('VMOVD (XMM, R32)', 5),
+                                                    ('PINSRQ (XMM, R64, I8)', 5),
+                                                    ('VPINSRQ (XMM, XMM, R64, I8)', 5),
+                                                    ('PINSRD (XMM, R32, I8)', 5),
+                                                    ('VPINSRD (XMM, XMM, R32, I8)', 5),
+                                                    ('CVTSI2SS (XMM, R32)', 6),
+                                                    ('CVTSI2SS (XMM, R64)', 6),
+                                                    ('VCVTSI2SS (XMM, XMM, R32)', 6),
+                                                    ('VCVTSI2SS (XMM, XMM, R64)', 6),
+                                                    ('MOVQ (R64, XMM)', 5),
+                                                    ('VMOVQ (R64, XMM)', 5),
+                                                    ('MOVD (R32, XMM)', 5),
+                                                    ('VMOVD (R32, XMM)', 5),
+                                                    ('PEXTRQ (R64, XMM, I8)', 5),
+                                                    ('VPEXTRQ (R64, XMM, I8)', 5),
+                                                    ('PEXTRD (R32, XMM, I8)', 5),
+                                                    ('VPEXTRD (R32, XMM, I8)', 5),
+                                                    ('PMOVMSKB (R32, XMM)', 5),
+                                                    ('VPMOVMSKB (R32, XMM)', 5),
+                                                    ('MOVMSKPS (R32, XMM)', 5),
+                                                    ('VMOVMSKPS (R32, XMM)', 5),
+                                                    ('CVTTSS2SI (R32, XMM)', 5),
+                                                    ('CVTTSS2SI (R64, XMM)', 5),
+                                                    ('VCVTTSS2SI (R32, XMM)', 5),
+                                                    ('VCVTTSS2SI (R64, XMM)', 5),
+)
 MicroArchConfigs['ADL-E'].loadPorts = '23'
 MicroArchConfigs['ADL-E'].storeAddrPorts = '78'
 # '4' and '9': uiCA pairs two stores to one 64-byte line (probes: 2 stores per cycle to one line, 1 to different lines)

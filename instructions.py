@@ -242,6 +242,13 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                # MicroArchConfig.regLatencyOverrides: every register-to-register latency of the form
                v = dict(uArchConfig.regLatencyOverrides)[instrData['string']]
                latData = {k: (v if len(k) == 2 else l) for k, l in latData.items()}
+            if instrData['string'] in dict(uArchConfig.gprVecLatencyOverrides):
+               # MicroArchConfig.gprVecLatencyOverrides: latencies between a GPR and a vector register operand (operand i = 'REGi')
+               v = dict(uArchConfig.gprVecLatencyOverrides)[instrData['string']]
+               ops = [o.strip() for o in instrData['string'][instrData['string'].index('(') + 1:-1].split(',')]
+               gpr = lambda k: ops[int(k[3:])].startswith('R')
+               latData = {k: (v if (len(k) == 2 and k[0].startswith('REG') and k[1].startswith('REG') and gpr(k[0]) != gpr(k[1])) else l)
+                          for k, l in latData.items()}
             if sameReg:
                uops = perfData.get('uops_SR', uops)
                retireSlots = perfData.get('retSlots_SR', retireSlots)
