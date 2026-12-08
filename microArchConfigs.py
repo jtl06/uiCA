@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, gprVecLatencyOverrides=(),
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -130,6 +130,7 @@ class MicroArchConfig:
       # arrive in the same cycle as that of an earlier uop of the port (write-back conflict)
       self.wbConflictPorts = wbConflictPorts
       self.wbLatClasses = wbLatClasses
+      self.wbGprOnly = wbGprOnly # only uops with a general-purpose register result take part in the write-back conflicts
       self.wbFmaOnly = wbFmaOnly
       self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port
       # if > 0: legacy MOVSS/MOVSD between two vector registers read their destination (they keep its upper part) with this latency
@@ -785,3 +786,8 @@ MicroArchConfigs['ADL-E'].movssMergeLatency = 1
 # movss/movsd between vector registers (legacy and VEX) are vector integer operations for domain crossings: addps -> movss -> addps
 # chains take 7 cycles (3 + 1 + 3), paddd -> movss and movss -> paddd/pshufd/shufps 2
 MicroArchConfigs['ADL-E'].scalarMoveIntDomain = True
+# Write-back conflicts on port 1 (probes on a Core i7-12650H P-core: a 1-cycle add/lea/xor chain beside K independent 3-cycle port-1
+# uops (imul, pext, popcnt) slows by about 0.3 / 0.7 / 1.2 cycles for K = 1 / 2 / 3; 1-cycle port-1 uops (bswap, bts) do not slow it;
+# vector multiply/FMA results on port 1 do not slow 1-cycle vector chains). Only uops with a general-purpose register result take part.
+MicroArchConfigs['ADL-P'].wbConflictPorts = '1'
+MicroArchConfigs['ADL-P'].wbGprOnly = True

@@ -1166,6 +1166,7 @@ class Scheduler:
       self.wbTaken = {p: dict() for p in uArchConfig.wbConflictPorts} # MicroArchConfig.wbConflictPorts: result cycles taken per port
       self.wbFmaOnly = uArchConfig.wbFmaOnly # MicroArchConfig.wbFmaOnly: only results of FMA and non-FMA uops conflict
       self.wbLatClasses = uArchConfig.wbLatClasses
+      self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -1235,6 +1236,9 @@ class Scheduler:
             for e in sorted(queue):
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
+               if self.wbGprOnly: # MicroArchConfig.wbGprOnly: the cycle in which the general-purpose register result is written
+                  gl = [l for o, l in lats.items() if isinstance(o, RegOperand) and getCanonicalReg(o.reg) in GPRegs]
+                  wbCycle = (clock + max(gl)) if gl else None
                cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
                if self.wbLatClasses and not cls and wbCycle is not None and wbCycle > clock + 1: cls = 2 # MicroArchConfig.wbLatClasses
                if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):
