@@ -362,6 +362,15 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   for outOp in outOps:
                      latencies[(regOp, outOp)] = latData.get((inpN, outN), 1)
 
+            # MicroArchConfig.gmDestFalseDep: the register destination is also read (the old value), with the instruction's latency
+            if instrOutputRegOperands and (instrData['string'].split(' ')[0] in uArchConfig.gmDestFalseDep):
+               destOp = outputOperandsDict[instrOutputRegOperands[0][0]][0]
+               if not any(getCanonicalReg(op.reg) == getCanonicalReg(destOp.reg) for op in inputRegOperands):
+                  depLat = max([l for (i, o), l in latencies.items() if o is destOp] or [1])
+                  regOp = RegOperand(destOp.reg)
+                  inputRegOperands.append(regOp)
+                  latencies[(regOp, destOp)] = depLat
+
             # experimental configurations: if uops.info measured a latency of 0 from the flags to all register outputs (shifts and rotates by CL:
             # the flags are only read for the case CL = 0, in which the register does not change either), the flags are not an input
             # (perf, Ryzen 7 7735U: 'shl rdx, cl; or rbx, rdx' runs at 1 cycle per iteration, while a flags dependency would give 2 cycles)

@@ -9,7 +9,7 @@ import sys
 from collections import Counter, deque, namedtuple, OrderedDict
 from concurrent import futures
 from functools import lru_cache
-from heapq import heappop, heappush
+from heapq import heappop, heappush, heapify
 from itertools import count, repeat
 from operator import attrgetter
 from typing import List, Dict, NamedTuple, Optional
@@ -1156,6 +1156,8 @@ class Scheduler:
       self.hasPorts4And9 = ('4' in self.allPortsList) and ('9' in self.allPortsList)
       self.queueOfPort = {p: i for i, (ports, _) in reversed(list(enumerate(uArchConfig.schedulerQueues))) for p in ports} # MicroArchConfig.schedulerQueues
       self.queueCount = [0] * len(uArchConfig.schedulerQueues)
+      self.wbTaken = {p: dict() for p in uArchConfig.wbConflictPorts} # MicroArchConfig.wbConflictPorts: result cycles taken per port
+      self.wbFmaOnly = uArchConfig.wbFmaOnly # MicroArchConfig.wbFmaOnly: only results of FMA and non-FMA uops conflict
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -1218,7 +1220,26 @@ class Scheduler:
          if not queue:
             continue
 
-         uop = heappop(queue)[1]
+         if port in self.wbTaken:
+            # MicroArchConfig.wbConflictPorts: the oldest ready uop whose result cycle is free on this port
+            taken = self.wbTaken[port]
+            uop = None
+            for e in sorted(queue):
+               lats = e[1].prop.latencies
+               wbCycle = clock + max(lats.values()) if lats else None
+               cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
+               if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):
+                  uop = e[1]
+                  queue.remove(e); heapify(queue)
+                  if wbCycle is not None:
+                     taken.setdefault(wbCycle, set()).add(cls)
+                  break
+            if clock % 64 == 0:
+               for c in [c for c in taken if c < clock]: del taken[c]
+            if uop is None:
+               continue
+         else:
+            uop = heappop(queue)[1]
 
          uop.dispatched = clock
          self.uops.remove(uop)

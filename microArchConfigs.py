@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gprVecLatencyOverrides=(),
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), wbConflictPorts='', wbFmaOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -126,7 +126,12 @@ class MicroArchConfig:
       self.domainBypassDelayMap = domainBypassDelayMap
       # mnemonics that wait for the old flags and pass them on when they do not write every status flag (flags renamed as one unit)
       self.gmFlagMerge = gmFlagMerge
+      # ports whose uops write results over one result path per port: a uop is not dispatched in a cycle in which its result would
+      # arrive in the same cycle as that of an earlier uop of the port (write-back conflict)
+      self.wbConflictPorts = wbConflictPorts
+      self.wbFmaOnly = wbFmaOnly
       self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port
+      self.gmDestFalseDep = gmDestFalseDep # mnemonics whose register destination is also an input (the old value)
       # ((instruction string, latency), ...): the latency between a general-purpose register operand and a vector register operand
       # of these forms (either direction); their other latencies are kept (instructions.py)
       self.gprVecLatencyOverrides = gprVecLatencyOverrides
@@ -763,3 +768,6 @@ MicroArchConfigs['ADL-E'].gmFlagMerge = ('INC', 'DEC', 'ROL', 'ROR', 'BT', 'CLC'
 # Vector zero idioms take no port (8 alone: 2.00 cycles xmm, 3.67 ymm = issue bound; 6 x (zero + FMA): FMA port bound)
 MicroArchConfigs['ADL-E'].gmZeroIdiomNoPort = ('XORPS', 'XORPD', 'VXORPS', 'VXORPD', 'PXOR', 'VPXOR', 'PSUBB', 'PSUBW', 'PSUBD', 'PSUBQ',
                                                 'VPSUBB', 'VPSUBW', 'VPSUBD', 'VPSUBQ')
+MicroArchConfigs['ADL-E'].gmDestFalseDep = ('ROUNDPS', 'ROUNDPD', 'VROUNDPS', 'VROUNDPD')
+MicroArchConfigs['ADL-E'].wbConflictPorts = 'AB'
+MicroArchConfigs['ADL-E'].wbFmaOnly = True
