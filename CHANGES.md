@@ -26,13 +26,15 @@ Cleanup: `86de104` removes unused helpers from `x64_lib.py` (`regTo32/16/8`, `re
 
 ## 2. New experimental models
 
-Not included in `-arch all`; selected with `-arch ZEN3`, `-arch ADL-P`, `-arch ICX`. Validated with `perf` on a Ryzen 7 7735U (Zen 3+), Core i7-12650H (P-cores) and Xeon 6314U (Ice Lake-SP).
+Not included in `-arch all`; selected with `-arch ZEN3`, `-arch ADL-P`, `-arch ICX`, `-arch ADL-E`. Validated with `perf` on a Ryzen 7 7735U (Zen 3+), Core i7-12650H (P-cores and E-cores) and Xeon 6314U (Ice Lake-SP).
 
 **AMD Zen 3** (`ZEN3`): `c0e0acd` back end (uops synthesized from operands, uops.info FP data and a port table following LLVM's `X86ScheduleZnver3.td`; least-loaded port assignment; dispatch width in macro-ops), `172e729` gaps found by checking every instruction, `8aa1dec` memory renaming, `b039cbd` same-register moves, `895e5a8` two stores per cycle only to the same cache line, `8119314` no renaming for load-op instructions, narrow-store penalty, `4a1aef9` op-cache delivery, `fb049dc` immediate/displacement fields per op-cache entry, `4e17992` store-forwarding delays, `eb53410` vector stores, GPR↔vector move latency, `9a2007c` decode with XED chip `ALL` (the bundled XED's AMD chips lack BMI1).
 
-**Alder Lake P-cores** (`ADL-P`): `81fee10` model, `86ce3ad` loop stream detector and loop-branch port, `8aa1dec` memory renaming, `b039cbd` zero-extending moves, `62cb662` renaming of loads into GPRs, `0c59225` cache-line limit for loads, LSD unrolling, `4e17992` store-forwarding delays, `26b48f6` measured throughput as a limit for microcoded instructions.
+**Alder Lake P-cores** (`ADL-P`): `81fee10` model, `86ce3ad` loop stream detector and loop-branch port, `8aa1dec` memory renaming, `b039cbd` zero-extending moves, `62cb662` renaming of loads into GPRs, `0c59225` cache-line limit for loads, LSD unrolling, `4e17992` store-forwarding delays, `26b48f6` measured throughput as a limit for microcoded instructions, `ea69a4a` write-back conflicts on port 1 (round 15).
 
 **Ice Lake server** (`ICX`): `34769e5` model, `34c9bdd` store-forwarding delay, read-modify-write, `26b48f6` measured throughput for microcoded instructions, `c421e94` three scheduler queues, `6f4722f` AES and SHA1RNDS4 bypass delays, `aced137` uop cache per set (round 14).
+
+**Alder Lake E-cores** (`ADL-E`, Gracemont; round 15): `27366e1` back end from throughput probes, `6de47d2` vector queue, scheduler, register file, ymm FP split and domain crossing delays, `80cf4ea` FP logic ops without the domain delay and GPR-vector crossing latencies, `9f26f27` flags renamed as one unit and vector zero idioms without a port, `66e9311` round forms read their destination and FMA / non-FMA results conflict on ports A and B, `084ced3` permute and scalar-move dependencies, scalar moves in the integer domain, three write-back classes.
 
 **All three** (`a5ef6c2`): memory-renaming width rules, wider-load forwarding failure, value numbering through memory, shift-by-CL flags.
 
@@ -266,6 +268,66 @@ Measured and not changed:
 - ADL-P: the hardware runs two taken loop branches per cycle when no chain holds the loop (a 3-uop loop 0.56 cycles, model 1.00). A
   candidate with the branch on the less-used of ports 0 and 6 gives +0.28 points on ADL-P's development loops (interval -0.8 to +1.3);
   not in.
+
+### Round 15: ADL-E, a new model; ADL-P write-back conflicts (`improve-r15`)
+
+Development data: the development split of the real-loop benchmark measured on the Core i7-12650H, on an E-core (the 829
+development loops whose two passes agree within 3 %, 111 libraries; 137 of them, 45 libraries, are at most 32 bytes) and on a
+P-core (874 loops). The held-out split was not scored. Each mechanism was measured with probe loops on that machine and checked on
+a batch of random loops generated after the candidate was frozen; the commit messages have the measurements. From `084ced3` on,
+every candidate and baseline is scored with `-minCycles 3000`: with write-back conflicts the default window of 500 cycles can end
+inside a transient. **The default of `-minCycles` stays 500.** No configuration other than ADL-E and ADL-P changes: every other
+instruction table is byte-identical to round 14's, and the ZEN3 (961) and ICX (1,029) development predictions are round 14's.
+
+**ADL-E** is a new configuration (`-arch ADL-E`): a deep copy of ADL-P with Gracemont's back end. uops.info's ADL-E data has
+uop counts, throughputs and latencies but no ports; `convertXML.py` (`getGMPerfData`, only for configurations that set
+`gmPortTable`) synthesizes them from the operands and the rules of `gm_ports.json`, read from throughput probes. 15 ports
+(`0`-`9`, `A`-`E`): ALU `0 1 5 6`, loads `2 3`, vector `A B C`, taken branches `D`. Issue width 5, ROB 256, scheduler queues of 44
+(ALU), 44 (loads) and 91 (vector), vector register file 189, least-loaded port assignment.
+
+| Step (ADL-E, cumulative) | Commit | Dev ≤10 % (per library) | per loop | MAPE | loops ≤32 bytes, per library |
+|---|---|---:|---:|---:|---:|
+| the ADL-P configuration as is | | 17.78 % | 15.9 % | 29.7 % | 12.95 % |
+| back end from throughput probes (`portAssignment` `'leastLoaded'`) | `27366e1` | 58.74 % | 56.8 % | 12.2 % | 77.33 % |
+| vector queue, scheduler, register file, ymm FP split, crossing delays per direction (`domainBypassDelayMap`) | `6de47d2` | 67.55 % | 66.5 % | 8.5 % | 77.33 % |
+| FP logic ops without the crossing delay; GPR-vector crossing latencies (`gprVecLatencyOverrides`) | `80cf4ea` | 67.26 % | 67.3 % | 8.2 % | 76.88 % |
+| flags renamed as one unit (`gmFlagMerge`); vector zero idioms take no port (`gmZeroIdiomNoPort`) | `9f26f27` | 69.86 % | 69.1 % | 7.9 % | 80.44 % |
+| round forms read their destination (`gmDestFalseDep`); FMA and non-FMA results conflict on ports A and B (`wbConflictPorts`, `wbFmaOnly`) | `66e9311` | 70.86 % | 70.3 % | 7.8 % | 80.44 % |
+| the same, scored with `-minCycles 3000` | `66e9311` | 71.91 % | 70.9 % | 7.7 % | 84.90 % |
+| register-source `vpermq` / `vpermpd` read their destination; legacy `movss` / `movsd` merge (`movssMergeLatency`); scalar moves are integer-domain (`scalarMoveIntDomain`); FMA / multi-cycle / 1-cycle write-back classes (`wbLatClasses`); scored at 3000 | `084ced3` | 75.98 % | 74.9 % | 7.1 % | 86.01 % |
+
+`084ced3` carries two steps whose fresh-batch lines were missed (the `vpermq` / `vpermpd` batch by one probe, the scalar-move
+batch by two); the batch for the whole commit met its lines. Its loss check on the step-1 probe sets at 3000 cycles: 5 lost, 27
+gained against the tree before the scalar-move step (limit 5).
+
+**ADL-P** (`ea69a4a`): write-back conflicts on port 1 for uops with a general-purpose register result (`wbConflictPorts` `'1'`,
+`wbGprOnly`): such a uop is not dispatched on port 1 in a cycle in which its register result would arrive in the same cycle as
+that of an earlier uop of the port; the oldest conflict-free ready uop goes instead. The result cycle comes from the register
+outputs only (with the flags, 1-cycle `and` / `xor` / `or` claimed false conflicts). On a fresh batch of 240 random GPR loops, of
+the 35 readable loops where the two versions differ by 5 % or more the register-only rule is within 5 % on 31 (with the flags: 6).
+
+| ADL-P development, 874 loops, `-minCycles 3000` | Commit | Dev ≤10 % (per library) | loops ≤10 % | loops ≤5 % | MAPE |
+|---|---|---:|---:|---:|---:|
+| round 14 model | `66e9311` | 86.85 % | 766 | 636 | 4.98 % |
+| port-1 write-back conflicts | `ea69a4a` | 88.31 % | 776 | 653 | 4.71 % |
+
++1.46 points per library (95 % interval +0.00 to +3.41); 59 loops change, 11 in and 1 out (phmap `hash_pair`: three `imul` and
+a `mul` keep port 1 at its bound). Existing ADL-P probe sets within 5 % at 3000: 1,904 -> 1,953 of 2,359 (3 lost, 52 gained).
+wuica's accuracy gate (random loops, default window of 500 cycles), ADL-P within 10 %: holdout7 90.9 -> 91.1 %, bhive5 93.4 ->
+93.5 %, holdout8 90.8 -> 90.9 %, bhive6 92.1 % (unchanged).
+
+New generic parameters (off by default): `domainBypassDelayMap`, `gprVecLatencyOverrides`, `gmFlagMerge`, `gmZeroIdiomNoPort`,
+`gmDestFalseDep`, `movssMergeLatency`, `scalarMoveIntDomain`, `wbConflictPorts`, `wbFmaOnly`, `wbLatClasses`, `wbGprOnly`; the
+value `'leastLoaded'` of `portAssignment`; for `convertXML.py` only, `gmPortTable` and `gmSplitWideAB`.
+
+Known limits:
+- ADL-E: lane-crossing permutes beside flexible fillers run 8-21 % slower on the chip (it binds flexible uops worse than
+  least-loaded assignment); xmm FP-headed FMA chains are about 13 % fast; in saturated independent mixes the class rule binds some
+  1-cycle uops to A/B (8 `vaddps` + 4 `vpaddd`: 5.07 cycles, chip 4.00); short microcoded forms (`phaddd`, `vblendvps` xmm,
+  `vhaddps`) cost 3 cycles each plus 0.5 per iteration on the chip, not modeled; `mulss` / `mulsd` feed integer ops with a delay
+  of 2, the map gives 3; too-fast development loops are enriched in byte/word vector-integer code.
+- ADL-P: the rule is about 0.3 cycles short with two 3-cycle uops beside a chain, and too slow when 3-cycle uops already saturate
+  port 1.
 
 ## 3. Validation harness (`microbench/`)
 
