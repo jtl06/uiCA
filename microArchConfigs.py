@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gprVecLatencyOverrides=(),
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -124,6 +124,9 @@ class MicroArchConfig:
       # the consumer domain reads a value of the producer domain (vectorDomain in uiCA.py); the first matching entry applies, the
       # prefix is matched without a leading 'V' ('' matches every producer); one value per direction, unlike domainBypassDelay
       self.domainBypassDelayMap = domainBypassDelayMap
+      # mnemonics that wait for the old flags and pass them on when they do not write every status flag (flags renamed as one unit)
+      self.gmFlagMerge = gmFlagMerge
+      self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port
       # ((instruction string, latency), ...): the latency between a general-purpose register operand and a vector register operand
       # of these forms (either direction); their other latencies are kept (instructions.py)
       self.gprVecLatencyOverrides = gprVecLatencyOverrides
@@ -753,3 +756,10 @@ MicroArchConfigs['ADL-E'].fastAddBypassDelay = None
 # Probes: N independent vector writers behind a chain slow down from between 176 and 192; 182-196 reproduce 18 of 18
 MicroArchConfigs['ADL-E'].vecRegFileSize = 189
 MicroArchConfigs['ADL-E'].gprRegFileSize = None
+
+# Flags are renamed as one unit: an instruction that does not write every status flag waits for the old flags (1 cycle) and passes
+# them on, so the flag writers of a loop form one chain (probes: 'adc rax, rbx; X' x4 = 13.00 cycles for each of these; adc8 17.00)
+MicroArchConfigs['ADL-E'].gmFlagMerge = ('INC', 'DEC', 'ROL', 'ROR', 'BT', 'CLC', 'STC', 'CMC', 'SAHF', 'ADCX', 'ADOX')
+# Vector zero idioms take no port (8 alone: 2.00 cycles xmm, 3.67 ymm = issue bound; 6 x (zero + FMA): FMA port bound)
+MicroArchConfigs['ADL-E'].gmZeroIdiomNoPort = ('XORPS', 'XORPD', 'VXORPS', 'VXORPD', 'PXOR', 'VPXOR', 'PSUBB', 'PSUBW', 'PSUBD', 'PSUBQ',
+                                                'VPSUBB', 'VPSUBW', 'VPSUBD', 'VPSUBQ')

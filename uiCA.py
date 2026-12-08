@@ -1616,7 +1616,14 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             staDInputOperands = instr.inputRegOperands + instr.inputFlagOperands
          storeUopProps.append(UopProperties(instr, stDPc, staDInputOperands, [], {}, isStoreDataUop=True))
 
-      if nonMemPcs:
+      if nonMemPcs and (not instr.memAddrOperands) and (len(nonMemPcs) == 2) and (instr.instrStr.split(' ')[0] in uArchConfig.gmFlagMerge) \
+            and instr.inputRegOperands and instr.outputRegOperands and instr.outputFlagOperands and instr.inputFlagOperands:
+         # MicroArchConfig.gmFlagMerge, two-uop register forms (inc, dec): one uop computes the register, the other the flags from the
+         # registers and the old flags
+         nonMemUopProps.append(UopProperties(instr, nonMemPcs[0], instr.inputRegOperands, instr.outputRegOperands, {op: 1 for op in instr.outputRegOperands}))
+         nonMemUopProps.append(UopProperties(instr, nonMemPcs[1], instr.inputRegOperands + instr.inputFlagOperands, instr.outputFlagOperands,
+                                             {op: 1 for op in instr.outputFlagOperands}))
+      elif nonMemPcs:
          if ((not instr.memAddrOperands) and (len(nonMemPcs) == 3)
                 and instr.inputRegOperands and instr.outputRegOperands and instr.inputFlagOperands and instr.outputFlagOperands
                 and all(instr.latencies.get((i,o)) == 1 for i in instr.inputRegOperands for o in instr.outputRegOperands)

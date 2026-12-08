@@ -249,6 +249,8 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                gpr = lambda k: ops[int(k[3:])].startswith('R')
                latData = {k: (v if (len(k) == 2 and k[0].startswith('REG') and k[1].startswith('REG') and gpr(k[0]) != gpr(k[1])) else l)
                           for k, l in latData.items()}
+            if sameReg and (instrData['string'].split(' ')[0] in uArchConfig.gmZeroIdiomNoPort):
+               uops = 0; portData = {} # MicroArchConfig.gmZeroIdiomNoPort
             if sameReg:
                uops = perfData.get('uops_SR', uops)
                retireSlots = perfData.get('retSlots_SR', retireSlots)
@@ -378,6 +380,33 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   for outN, outOps in outputOperandsDict.items():
                      for outOp in outOps:
                         latencies[(flagOp, outOp)] = latData.get((instrFlagOperand, outN), 1)
+            # MicroArchConfig.gmFlagMerge: the flags are renamed as one unit, so a partial writer waits for the old flags (1 cycle) and
+            # passes them on; the register and memory outputs do not wait for them
+            if (instrFlagOperand is not None) and (instrData['string'].split(' ')[0] in uArchConfig.gmFlagMerge):
+               flagsW = instrData.get('flagsW', '')
+               regFlagLat = max([latData.get((n, instrFlagOperand), 1) for n, _ in instrInputRegOperands] or [1])
+               missing = ([] if 'C' in flagsW else ['C']) + ([] if all(f in flagsW for f in 'SPZO') else ['SPAZO'])
+               if missing:
+                  outFlags = outputOperandsDict.setdefault(instrFlagOperand, outputFlagOperands)
+                  if outFlags is not outputFlagOperands:
+                     outputFlagOperands.extend(op for op in outFlags if op not in outputFlagOperands)
+                  newIns = []
+                  for g in missing:
+                     if not any(op.flags == g for op in inputFlagOperands):
+                        op = FlagOperand(g); inputFlagOperands.append(op); newIns.append(op)
+                     if not any(op.flags == g for op in outputFlagOperands):
+                        op = FlagOperand(g); outputFlagOperands.append(op)
+                        if outputOperandsDict[instrFlagOperand] is not outputFlagOperands:
+                           outputOperandsDict[instrFlagOperand].append(op)
+                        for inOp in inputRegOperands:
+                           latencies[(inOp, op)] = regFlagLat
+                  for inOp in inputFlagOperands:
+                     for outOps in outputOperandsDict.values():
+                        for outOp in outOps:
+                           if isinstance(outOp, FlagOperand):
+                              latencies[(inOp, outOp)] = 1
+                           elif inOp in newIns:
+                              latencies[(inOp, outOp)] = 0
 
             for inpN, inpM in instrInputMemOperands:
                memOp = MemOperand(inpM)
