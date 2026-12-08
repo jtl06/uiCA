@@ -273,11 +273,24 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                nAvailableSimpleDecoders = perfData.get('sDec_I', nAvailableSimpleDecoders)
                TP = perfData.get('TP_I', TP)
 
+            mnem = instrData['string'].split(' ')[0].split('_')[0]
+            movssDest = None
+            # MicroArchConfig.movssMergeLatency: legacy MOVSS/MOVSD between two vector registers read their destination
+            if (uArchConfig.movssMergeLatency and (not sameReg) and (mnem in ('MOVSS', 'MOVSD')) and instrData['string'].endswith('(XMM, XMM)')
+                  and not instrD['memOperands']):
+               dest = [n for n, r in instrD['regOperands'].items() if ('W' in instrD['rw'][n]) and ('XMM' in r)]
+               if len(dest) == 1:
+                  movssDest = dest[0]
+                  latData = dict(latData)
+                  latData[(movssDest, movssDest)] = uArchConfig.movssMergeLatency
             instrInputRegOperands = [(n,r) for n, r in instrD['regOperands'].items() if (not 'IP' in r)
                                         and (not 'STACK' in r)
                                         and (not 'RFLAGS' in r)
                                         and ((r != 'K0') or ('k0' in instrD['asm'])) # otherwise, K0 indicates unmasked operations
                                         and (('R' in instrD['rw'][n]) or any(n==k[0] for k in latData.keys()))]
+            if movssDest is not None:
+               # the merged destination goes last: code that takes a move's input from inputRegOperands[0] keeps the source
+               instrInputRegOperands = [x for x in instrInputRegOperands if x[0] != movssDest] + [x for x in instrInputRegOperands if x[0] == movssDest]
             instrInputMemOperands = [(n,m) for n, m in instrD['memOperands'].items() if ('R' in instrD['rw'][n]) or ('CW' in instrD['rw'][n])]
 
             instrOutputRegOperands = [(n, r) for n, r in instrD['regOperands'].items() if (not 'IP' in r) and (not 'STACK' in r) and (not 'RFLAGS' in r)
@@ -363,7 +376,8 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                      latencies[(regOp, outOp)] = latData.get((inpN, outN), 1)
 
             # MicroArchConfig.gmDestFalseDep: the register destination is also read (the old value), with the instruction's latency
-            if instrOutputRegOperands and (instrData['string'].split(' ')[0] in uArchConfig.gmDestFalseDep):
+            if instrOutputRegOperands and ((instrData['string'].split(' ')[0] in uArchConfig.gmDestFalseDep)
+                                            or (instrData['string'] in uArchConfig.gmDestFalseDep)):
                destOp = outputOperandsDict[instrOutputRegOperands[0][0]][0]
                if not any(getCanonicalReg(op.reg) == getCanonicalReg(destOp.reg) for op in inputRegOperands):
                   depLat = max([l for (i, o), l in latencies.items() if o is destOp] or [1])

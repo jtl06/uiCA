@@ -58,6 +58,13 @@ INT_DOMAIN_FP_SHUFFLES = frozenset(('SHUFPS', 'SHUFPD', 'UNPCKLPS', 'UNPCKHPS', 
                                     'MOVSHDUP', 'MOVSLDUP', 'MOVDDUP', 'INSERTPS'))
 
 @lru_cache(maxsize=None)
+def isScalarVecMove(instrStr):
+   # MOVSS/MOVSD (legacy or VEX) between vector registers
+   m = instrStr.split(' ')[0]
+   if m.startswith('V'): m = m[1:]
+   return m.split('_')[0] in ('MOVSS', 'MOVSD') and not ('(M' in instrStr or ', M' in instrStr)
+
+@lru_cache(maxsize=None)
 def vectorDomain(instrStr):
    # 'int' for vector integer instructions (P..., VP...), MOVQ between vector registers and the shuffles in INT_DOMAIN_FP_SHUFFLES, 'fp' for
    # floating-point operations (..PS/PD/SS/SD, FMA) and MOVSS/MOVSD between vector registers, None otherwise (other moves, loads, stores,
@@ -1158,6 +1165,7 @@ class Scheduler:
       self.queueCount = [0] * len(uArchConfig.schedulerQueues)
       self.wbTaken = {p: dict() for p in uArchConfig.wbConflictPorts} # MicroArchConfig.wbConflictPorts: result cycles taken per port
       self.wbFmaOnly = uArchConfig.wbFmaOnly # MicroArchConfig.wbFmaOnly: only results of FMA and non-FMA uops conflict
+      self.wbLatClasses = uArchConfig.wbLatClasses
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -1228,6 +1236,7 @@ class Scheduler:
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
                cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
+               if self.wbLatClasses and not cls and wbCycle is not None and wbCycle > clock + 1: cls = 2 # MicroArchConfig.wbLatClasses
                if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):
                   uop = e[1]
                   queue.remove(e); heapify(queue)
@@ -1492,6 +1501,9 @@ class Scheduler:
             pStr = renInpOp.uop.prop.instr.instrStr
             dp = vectorDomain(pStr)
             dc = vectorDomain(uop.prop.instr.instrStr)
+            if self.uArchConfig.scalarMoveIntDomain:
+               if dp and isScalarVecMove(pStr): dp = 'int'
+               if dc and isScalarVecMove(uop.prop.instr.instrStr): dc = 'int'
             if dp and dc and (dp != dc):
                pm = pStr.split(' ')[0]
                if pm.startswith('V'): pm = pm[1:]

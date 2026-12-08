@@ -14,7 +14,7 @@ class MicroArchConfig:
                 loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
-                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), wbConflictPorts='', wbFmaOnly=False, gprVecLatencyOverrides=(),
+                moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=()):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -129,9 +129,13 @@ class MicroArchConfig:
       # ports whose uops write results over one result path per port: a uop is not dispatched in a cycle in which its result would
       # arrive in the same cycle as that of an earlier uop of the port (write-back conflict)
       self.wbConflictPorts = wbConflictPorts
+      self.wbLatClasses = wbLatClasses
       self.wbFmaOnly = wbFmaOnly
       self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port
-      self.gmDestFalseDep = gmDestFalseDep # mnemonics whose register destination is also an input (the old value)
+      # if > 0: legacy MOVSS/MOVSD between two vector registers read their destination (they keep its upper part) with this latency
+      self.movssMergeLatency = movssMergeLatency
+      self.scalarMoveIntDomain = scalarMoveIntDomain
+      self.gmDestFalseDep = gmDestFalseDep # mnemonics or instruction strings whose register destination is also an input (the old value)
       # ((instruction string, latency), ...): the latency between a general-purpose register operand and a vector register operand
       # of these forms (either direction); their other latencies are kept (instructions.py)
       self.gprVecLatencyOverrides = gprVecLatencyOverrides
@@ -768,6 +772,16 @@ MicroArchConfigs['ADL-E'].gmFlagMerge = ('INC', 'DEC', 'ROL', 'ROR', 'BT', 'CLC'
 # Vector zero idioms take no port (8 alone: 2.00 cycles xmm, 3.67 ymm = issue bound; 6 x (zero + FMA): FMA port bound)
 MicroArchConfigs['ADL-E'].gmZeroIdiomNoPort = ('XORPS', 'XORPD', 'VXORPS', 'VXORPD', 'PXOR', 'VPXOR', 'PSUBB', 'PSUBW', 'PSUBD', 'PSUBQ',
                                                 'VPSUBB', 'VPSUBW', 'VPSUBD', 'VPSUBQ')
-MicroArchConfigs['ADL-E'].gmDestFalseDep = ('ROUNDPS', 'ROUNDPD', 'VROUNDPS', 'VROUNDPD')
+MicroArchConfigs['ADL-E'].gmDestFalseDep = ('ROUNDPS', 'ROUNDPD', 'VROUNDPS', 'VROUNDPD', 'VPERMQ (YMM, YMM, I8)',
+                                          'VPERMPD (YMM, YMM, I8)')
 MicroArchConfigs['ADL-E'].wbConflictPorts = 'AB'
 MicroArchConfigs['ADL-E'].wbFmaOnly = True
+# With wbFmaOnly: three result classes conflict with each other on ports A and B: FMA, other uops of latency 2 or more (FP add, mul,
+# max, convert, vpmulld) and 1-cycle uops. One independent vaddps/vmulps/vmaxps/vcvtdq2ps per iteration makes a chain of 1-cycle
+# merges, paddd or shufps 0.2-0.3 cycles per iteration slower; vandps and vpaddd do not; an FP add does not slow an FP add chain.
+MicroArchConfigs['ADL-E'].wbLatClasses = True
+# batch MV: four legacy movss/movsd xmm, xmm in a row through one register 4.01 cycles, with orps/paddd/shufps 2.00 (merge latency 1)
+MicroArchConfigs['ADL-E'].movssMergeLatency = 1
+# movss/movsd between vector registers (legacy and VEX) are vector integer operations for domain crossings: addps -> movss -> addps
+# chains take 7 cycles (3 + 1 + 3), paddd -> movss and movss -> paddd/pshufd/shufps 2
+MicroArchConfigs['ADL-E'].scalarMoveIntDomain = True
