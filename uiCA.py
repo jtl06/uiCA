@@ -247,6 +247,10 @@ class Renamer:
       self.reorderBuffer = reorderBuffer
       self.uArchConfig = uArchConfig
       self.absValGen = AbstractValueGenerator(initPolicy, uArchConfig.loadValueNumbering)
+      # MicroArchConfig.canonicalAddresses
+      self.canonicalAddr = CanonicalAddresses(initPolicy, uArchConfig.loadValueNumbering) if uArchConfig.canonicalAddresses else None
+      self.canonicalStores = {} # terms of the address -> {offset: most recent store there}
+      self.latestStores = {} # properties of a store-address uop -> its latest store (MicroArchConfig.memRenamingLatestStore)
 
       self.renameDict = {}
 
@@ -371,12 +375,18 @@ class Renamer:
                      self.curStoreBufferEntry = StoreBufferEntry(key)
                      self.storeBufferEntryDict[key] = self.curStoreBufferEntry
                      sbe = self.curStoreBufferEntry
-                     if self.uArchConfig.storeForwardOverlap and key is not None:
+                     if (self.uArchConfig.storeForwardOverlap or self.canonicalAddr or self.uArchConfig.memRenamingRulesForAll) and key is not None:
                         self.storeSeq += 1
                         sbe.seq = self.storeSeq
+                        self.latestStores[uop.prop] = sbe
+                     if self.uArchConfig.storeForwardOverlap and key is not None:
                         self.storeBufferByBase.setdefault(key[:3], {})[key[3] or 0] = sbe
                      sbe.width = memWidth(uop.prop.instr.instrStr)
                      self.absValGen.recordStore(key, uop.prop.instr)
+                     if self.canonicalAddr and key is not None:
+                        address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
+                        self.canonicalStores.setdefault(address[0], {})[address[1]] = sbe
+                        self.canonicalAddr.recordStore(address, uop.prop.instr)
                      if self.uArchConfig.memRenamingWidths and (sbe.width not in self.uArchConfig.memRenamingWidths):
                         sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
@@ -408,12 +418,22 @@ class Renamer:
                            if e.width and ds < d < ds + e.width // 8 and (sbe is None or e.seq > sbe.seq):
                               sbe, overlapOffset = e, d - ds
                         uop.storeBufferEntry = sbe
+                     canonicalOnly = False
+                     if self.canonicalAddr and key is not None:
+                        sbe, overlapOffset, canonicalOnly = self.findCanonicalStore(uop, sbe, overlapOffset)
+                        uop.storeBufferEntry = sbe
                      if (sbe is not None) and sbe.width and (memWidth(uop.prop.instr.instrStr) or 0) > sbe.width - 8 * overlapOffset:
                         uop.forwardFails = True
                      if uop.forwardFails and self.uArchConfig.storeForwardFailInterval:
                         uop.failSerial = self.failSerial
                      if (sbe is not None) and self.uArchConfig.memRenamingWidths:
                         uop.memRenamingBlocked = (not sbe.renamable) or ((memWidth(uop.prop.instr.instrStr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
+                     if (sbe is not None) and uop.prop.instr.memRenaming and (canonicalOnly or self.uArchConfig.memRenamingRulesForAll):
+                        storeProp = sbe.uops[0].prop
+                        if ((canonicalOnly and not self.uArchConfig.canonicalMatchRenamed)
+                              or not mayBeMemRenamed(self.uArchConfig, uop.prop.instr, uop.prop.memAddr, storeProp.memAddr,
+                                                     self.latestStores.get(storeProp) is sbe, self.storeSeq - sbe.seq)):
+                           uop.memRenamingBlocked = True
 
                   prop = uop.prop
                   if prop.renameKeys is None:
@@ -480,6 +500,8 @@ class Renamer:
                self.curInstrFoldedWidth.clear()
                self.renameDict.update(self.curInstrRndRenameDict)
                self.absValGen.finishCurInstr()
+               if self.canonicalAddr and uop.prop.isLastUopOfInstr and not (uop.prop.isRegMergeUop or isinstance(uop, StackSyncUop)):
+                  self.canonicalAddr.finishInstr(uop.prop.instr)
                self.curInstrRndRenameDict.clear()
                self.curInstrPseudoOpDict.clear()
 
@@ -507,6 +529,22 @@ class Renamer:
          return op.flags
       else:
          return None
+
+   def findCanonicalStore(self, uop, sbe, overlapOffset):
+      # MicroArchConfig.canonicalAddresses: the most recent store to the address of a load uop, however the two write it. sbe, overlapOffset:
+      # the store that the operand-by-operand comparison found. Returns the store, the distance of the load from its first byte, and whether only the
+      # canonical address finds it
+      terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)
+      stores = self.canonicalStores.get(terms, {})
+      found, foundOffset = stores.get(offset), 0
+      if self.uArchConfig.storeForwardOverlap and stores:
+         for d in range(1, 64):
+            e = stores.get((offset - d) % CanonicalAddresses.M64)
+            if (e is not None) and e.width and (d < e.width // 8) and ((found is None) or (e.seq > found.seq)):
+               found, foundOffset = e, d
+      if found is sbe:
+         return sbe, overlapOffset, False
+      return found, foundOffset, (found is not None)
 
    def getStoreBufferKey(self, memAddr):
       if memAddr is None:

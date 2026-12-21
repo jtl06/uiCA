@@ -34,6 +34,7 @@ def fusibleMemForm(prevInstr, branch, uArchConfig):
 
 class Instr:
    opCacheFields = 0 # number of immediate and displacement fields (see MicroArchConfig.opCacheEntryFields)
+   endAddress = 0 # address of the next instruction, relative to an arbitrary origin
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
@@ -526,6 +527,8 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       for key, prefixes in uArchConfig.sharedThroughputKeys:
          if instruction.instrStr.startswith(tuple(prefixes)):
             instruction.TPKey = key
+
+      instruction.endAddress = nextAddr
 
       # Macro-fusion
       if instructions:

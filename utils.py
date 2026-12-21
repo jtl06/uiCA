@@ -5,7 +5,7 @@ from itertools import count
 from typing import Dict, Optional
 
 from microArchConfigs import MicroArchConfig
-from instructions import Instr
+from instructions import Instr, memWidth
 from x64_lib import *
 
 
@@ -93,6 +93,189 @@ class AbstractValueGenerator:
             return self.__generateFreshAbstractValue()
       else:
          return self.__generateFreshAbstractValue()
+
+
+class CanonicalAddresses:
+   """Addresses as sums (see MicroArchConfig.canonicalAddresses). The value of a register is a linear form (terms, offset): the terms are sorted
+   (symbol, coefficient) pairs, a symbol stands for an unknown value, e.g., the value of a register before the loop or a loaded value. Two memory
+   operands have the same address if their linear forms (base + scale * index + displacement) are equal; if only the offsets differ, the distance
+   is known; otherwise the addresses are treated as different.
+   Followed are MOV, LEA, ADD, SUB, INC, DEC, zero idioms, sign and zero extensions (32 and 64 bits; by exact mnemonic), and the implicit changes of
+   RSP; every other instruction gives its destination a new symbol. A 32-bit result is a truncated value with its own symbol: it is not
+   related to the 64-bit value, but constants added to it are followed as if it never wrapped around (a loop counter in a 32-bit register).
+   RIP-relative operands are resolved with the position of the instruction. A displacement of 0 is a relocation that was not applied (object
+   files): such operands have the same address if they are written alike, as in the operand-by-operand comparison."""
+   M64 = 2**64
+
+   def __init__(self, initPolicy, loadValueNumbering=False):
+      self.initPolicy = initPolicy
+      self.loadValueNumbering = loadValueNumbering
+      self.symbols = count(0)
+      self.derivedSymbols = {} # (operation, operands) -> symbol, so that the same operation on the same value gives the same symbol
+      self.symbols32 = set() # symbols of values that are known to fit into 32 bits
+      self.regs = {} # canonical register -> (terms, offset)
+      self.memValues = {} # address -> (width, value) (loadValueNumbering)
+      self.initValue = self.__fresh()
+      if initPolicy == 'stack':
+         self.regs['RSP'] = self.__fresh()
+         self.regs['RBP'] = self.__fresh()
+
+   def getAddress(self, memAddr, instr: Instr, isStore):
+      # (terms, offset) of a memory operand, before the instruction changes its registers
+      terms, offset = self.__evaluate(memAddr, instr)
+      if isStore and instr.implicitRSPChange and (memAddr.get('base') == 'RSP'):
+         offset += instr.implicitRSPChange # e.g., PUSH writes below the old RSP
+      return (terms, offset % self.M64)
+
+   def recordStore(self, address, instr: Instr):
+      # called for each store (in program order); address: as returned by getAddress
+      if not self.loadValueNumbering:
+         return
+      terms, offset = address
+      for o in range(offset - 7, offset + max(1, (memWidth(instr.instrStr) or 64) // 8)):
+         self.memValues.pop((terms, o % self.M64), None)
+      width = movWidth(instr.instrStr, MOV_STORE)
+      if width and instr.inputRegOperands:
+         value = self.__getReg(instr.inputRegOperands[0].reg)
+         self.memValues[address] = (width, value if width == 64 else self.__truncate(value))
+
+   def finishInstr(self, instr: Instr):
+      # called for each instruction (in program order), after getAddress and recordStore
+      if not (instr.outputRegOperands or instr.implicitRSPChange):
+         return
+      newValues = {}
+      if instr.implicitRSPChange:
+         terms, offset = self.__getReg('RSP')
+         newValues['RSP'] = self.__fresh() if (self.__mnemonic(instr) in ('ENTER', 'LEAVE')) else (terms, offset + instr.implicitRSPChange)
+      value = self.__compute(instr) if (len(instr.outputRegOperands) == 1) else None
+      for op in instr.outputRegOperands:
+         newValues[getCanonicalReg(op.reg)] = value or self.__fresh()
+      self.regs.update(newValues)
+
+   @staticmethod
+   def __mnemonic(instr):
+      return instr.instrStr.split(' ')[0].split('_')[0]
+
+   def __fresh(self, is32Bit=False):
+      symbol = next(self.symbols)
+      if is32Bit:
+         self.symbols32.add(symbol)
+      return (((symbol, 1),), 0)
+
+   def __derived(self, key, is32Bit=False):
+      if key not in self.derivedSymbols:
+         self.derivedSymbols[key] = self.__fresh(is32Bit)
+      return self.derivedSymbols[key]
+
+   def __getReg(self, reg):
+      key = getCanonicalReg(reg)
+      if key not in self.regs:
+         self.regs[key] = self.__fresh() if (self.initPolicy == 'diff') else self.initValue
+      return self.regs[key]
+
+   def __add(self, v1, v2, factor=1):
+      # v1 + factor * v2
+      if not v2[0]:
+         return (v1[0], v1[1] + factor * v2[1])
+      coeffs = dict(v1[0])
+      for symbol, c in v2[0]:
+         coeffs[symbol] = (coeffs.get(symbol, 0) + factor * c) % self.M64
+      return (tuple(sorted((s, c) for s, c in coeffs.items() if c)), v1[1] + factor * v2[1])
+
+   def __truncate(self, value):
+      # the low 32 bits, zero-extended
+      terms, offset = value
+      if not terms:
+         return (terms, offset % 2**32)
+      if (len(terms) == 1) and (terms[0][1] == 1) and (terms[0][0] in self.symbols32):
+         return value
+      return (self.__derived(('zext32', terms), True)[0], offset)
+
+   def __signExtend(self, value):
+      # the low 32 bits, sign-extended
+      terms, offset = self.__truncate(value)
+      if not terms:
+         return (terms, offset - 2**32 if (offset >= 2**31) else offset)
+      return (self.__derived(('sext32', terms))[0], offset)
+
+   def __evaluate(self, memAddr, instr):
+      base, index = memAddr.get('base'), memAddr.get('index')
+      value = ((), memAddr.get('disp') or 0)
+      if base == 'RIP':
+         if value[1]:
+            value = self.__add(self.__derived('code'), ((), instr.endAddress + value[1]))
+         else:
+            value = self.__derived('relocation')
+      elif base:
+         value = self.__add(value, self.__getReg(base))
+      if index:
+         value = self.__add(value, self.__getReg(index), memAddr.get('scale') or 1)
+      if any((r in GPRegs) and (getRegSize(r) == 32) for r in (base, index)):
+         value = self.__truncate(value) # 32-bit address size
+      return value
+
+   def __compute(self, instr: Instr):
+      # the value that the instruction writes to its (only) output register; None if unknown
+      outReg = instr.outputRegOperands[0].reg
+      size = getRegSize(outReg)
+      if (outReg not in GPRegs) or (size not in (32, 64)):
+         return None
+      mnemonic = self.__mnemonic(instr)
+      inputs = [op.reg for op in instr.inputRegOperands]
+      value = None
+      if instr.inputMemOperands or instr.outputMemOperands:
+         width = movWidth(instr.instrStr, MOV_LOAD)
+         if self.loadValueNumbering and width and instr.inputMemOperands:
+            address = self.getAddress(instr.inputMemOperands[0].memAddr, instr, False)
+            if self.memValues.get(address, (None,))[0] != width:
+               self.memValues[address] = (width, self.__fresh(width == 32))
+            return self.memValues[address][1]
+         return self.__fresh(size == 32)
+      if mnemonic == 'LEA':
+         if instr.agenOperands:
+            memAddr = instr.agenOperands[0].memAddr
+            if (memAddr.get('base') == 'RIP') and not memAddr.get('disp'):
+               value = self.__derived(('relocation', instr.endAddress))
+            else:
+               value = self.__evaluate(memAddr, instr)
+      elif mnemonic in ('XOR', 'SUB') and (instr.immediate is None) and ((not inputs) or ((len(inputs) == 2) and (inputs[0] == inputs[1]))):
+         value = ((), 0)
+      elif mnemonic == 'MOV':
+         if inputs:
+            value = self.__getReg(inputs[0])
+         elif instr.immediate is not None:
+            value = ((), instr.immediate)
+      elif mnemonic in ('ADD', 'SUB') and inputs:
+         sign = 1 if (mnemonic == 'ADD') else -1
+         if instr.immediate is not None:
+            value = self.__add(self.__getReg(inputs[0]), ((), instr.immediate), sign)
+         elif len(inputs) == 2:
+            value = self.__add(self.__getReg(inputs[0]), self.__getReg(inputs[1]), sign)
+      elif mnemonic in ('INC', 'DEC') and inputs:
+         value = self.__add(self.__getReg(inputs[0]), ((), 1 if (mnemonic == 'INC') else -1))
+      elif mnemonic in ('MOVSXD', 'CDQE') and inputs and (size == 64):
+         return self.__signExtend(self.__getReg(inputs[0]))
+      elif mnemonic in ('MOVZX', 'MOVSX') and inputs:
+         terms, offset = self.__getReg(inputs[0])
+         isHigh8 = inputs[0] in High8Regs
+         return self.__derived((mnemonic, size, getRegSize(inputs[0]), isHigh8, terms, offset), size == 32 or mnemonic == 'MOVZX')
+      if value is None:
+         return self.__fresh(size == 32)
+      return self.__truncate(value) if (size == 32) else value
+
+
+def mayBeMemRenamed(uArchConfig: MicroArchConfig, load: Instr, loadAddr: Dict, storeAddr: Dict, isLatestStore, nStoresBetween):
+   # The conditions of MicroArchConfig.memRenamingAddressForms, memRenamingLatestStore and memRenamingMaxStores for a load of an instruction with
+   # Instr.memRenaming. isLatestStore: the store instruction was not executed again between the store and the load; nStoresBetween: the number of
+   # stores between them
+   forms = uArchConfig.memRenamingAddressForms
+   if (forms == 'baseDisp') and any(m.get('index') or (m.get('base') in (None, 'RIP')) for m in (loadAddr, storeAddr)):
+      return False
+   if (forms == 'noIndexedRMW') and load.outputMemOperands and loadAddr.get('index'):
+      return False
+   if uArchConfig.memRenamingLatestStore and (not isLatestStore):
+      return False
+   return (uArchConfig.memRenamingMaxStores is None) or (nStoresBetween <= uArchConfig.memRenamingMaxStores)
 
 
 def latReducedDueToFastPtrChasing(uArchConfig: MicroArchConfig, memAddr: Dict, lastWriteBase: Optional[Instr], lastWriteIndex: Optional[Instr],

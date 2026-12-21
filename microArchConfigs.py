@@ -11,7 +11,8 @@ class MicroArchConfig:
                 storeDataPorts='49', fusiblePorts='237', dividerPort='0', loadLatency=5, portNames=None, experimental=False, portAssignment=None,
                 renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, opCacheMaxFields=0, memRenamingWidths=None,
                 memRenamingExcluded=(), memRenamingFoldedCheck=False, storeForwardFailDelay=0,
-                loadValueNumbering=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
+                loadValueNumbering=False, canonicalAddresses=False, canonicalMatchRenamed=True, memRenamingAddressForms='all',
+                memRenamingLatestStore=False, memRenamingMaxStores=None, memRenamingRulesForAll=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
@@ -81,6 +82,22 @@ class MicroArchConfig:
       # a MOV load from an (abstract) address that was not written since the last MOV load or store there yields the same value (e.g., the
       # pointer in 'mov rdi, [r12]; add qword ptr [rdi], 1' is the same in every iteration, so that the add forms a chain through memory)
       self.loadValueNumbering = loadValueNumbering
+      # a load finds the most recent store to its address also if the two write the address differently ('sub rsp, 32' between [rsp+8] and
+      # [rsp+40], a pointer that advances between them, 'lea rdi, [rsi+8]'; see CanonicalAddresses in utils.py). False: only if base, index,
+      # scale and displacement agree one by one
+      self.canonicalAddresses = canonicalAddresses
+      # canonicalAddresses: whether a load that finds its store only by the canonical address can be memory-renamed (memoryRenaming); if False, it
+      # always uses store forwarding
+      self.canonicalMatchRenamed = canonicalMatchRenamed
+      # conditions for the renaming of such a load (mayBeMemRenamed in utils.py). The address forms: 'all'; 'noIndexedRMW': not a read-modify-write
+      # instruction with an index register; 'baseDisp': load and store both have the form base + displacement (no index, not RIP-relative)
+      self.memRenamingAddressForms = memRenamingAddressForms
+      # the store must be the latest execution of its store instruction (a pointer that advances by one element per iteration: the store of the
+      # previous iteration; not if the loop reads what it stored two or more iterations before)
+      self.memRenamingLatestStore = memRenamingLatestStore
+      self.memRenamingMaxStores = memRenamingMaxStores # if set: at most this many other stores between the store and the load
+      # whether these conditions also apply to loads that find their store by comparing the operands one by one
+      self.memRenamingRulesForAll = memRenamingRulesForAll
       # AMD (op cache, see opCacheEntryOps): if > 0, an instruction with more than this many macro-ops is microcoded: it ends the current
       # op-cache entry, and no other instruction is delivered until the microcode sequencer has delivered its macro-ops, microcodeWidth per cycle
       self.microcodeOps = microcodeOps
