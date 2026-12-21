@@ -99,7 +99,7 @@ def main():
    for cpu in ('ICX', 'ADL-P', 'ADL-E', 'ZEN3', 'SKL'):
       cfg = MicroArchConfigs[cpu]
       for canonical in (False, True):
-         cfg.canonicalAddresses = canonical
+         cfg.canonicalAddresses = canonical; cfg.memRenamingRulesForAll = False
          cfg.canonicalMatchRenamed = True
          for name, _, new, old in T:
             expected = new if canonical else old

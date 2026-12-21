@@ -101,7 +101,8 @@ class CanonicalAddresses:
    operands have the same address if their linear forms (base + scale * index + displacement) are equal; if only the offsets differ, the distance
    is known; otherwise the addresses are treated as different.
    Followed are MOV, LEA, ADD, SUB, INC, DEC, zero idioms, sign and zero extensions (32 and 64 bits; by exact mnemonic), and the implicit changes of
-   RSP; every other instruction gives its destination a new symbol. A 32-bit result is a truncated value with its own symbol: it is not
+   RSP; every other instruction gives its destination a new symbol (also 8- and 16-bit writes: with 'mov cl, 3' in the loop, RCX is another
+   value in each iteration, although it does not change). A 32-bit result is a truncated value with its own symbol: it is not
    related to the 64-bit value, but constants added to it are followed as if it never wrapped around (a loop counter in a 32-bit register).
    RIP-relative operands are resolved with the position of the instruction. A displacement of 0 is a relocation that was not applied (object
    files): such operands have the same address if they are written alike, as in the operand-by-operand comparison."""

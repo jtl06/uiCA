@@ -808,3 +808,19 @@ MicroArchConfigs['ADL-E'].scalarMoveIntDomain = True
 # vector multiply/FMA results on port 1 do not slow 1-cycle vector chains). Only uops with a general-purpose register result take part.
 MicroArchConfigs['ADL-P'].wbConflictPorts = '1'
 MicroArchConfigs['ADL-P'].wbGprOnly = True
+# Loads find their store by the canonical address (perf, forwarding probes on the four CPUs: 'mov rax, [rdi]; add rax, 1; mov [rdi+8], rax;
+# add rdi, 8' takes 6.6 / 1.0 / 1.0 / 1.5 cycles per iteration on ICX / ZEN3 / ADL-P / ADL-E, with four adds 9.0 / 4.0 / 4.0 / 4.0; before, the
+# load was independent of the store). Memory renaming of such a load needs the latest execution of the store instruction (a load of what was
+# stored two iterations before, four adds: 5.5 / 4.5 / 5.0 on ZEN3 / ADL-P / ADL-E); on ZEN3 also at most 15 stores in between; on ADL-P
+# base + displacement on both sides ([rdi+rcx*8], four adds: 9.3); on ADL-E no read-modify-write with an index. On ZEN3 the conditions hold for
+# every load; on ADL-P and ADL-E they are limited to the added matches (no development loop changes if they are extended; the probes for
+# ADL-P say that they should be: 'mov rax, [rsi+rcx*8]; ...; mov [rsi+rcx*8], rax' with four adds takes 9.0, predicted 4).
+for cpu in ('ICX', 'ZEN3', 'ADL-P', 'ADL-E'):
+   MicroArchConfigs[cpu].canonicalAddresses = True
+MicroArchConfigs['ZEN3'].memRenamingLatestStore = True
+MicroArchConfigs['ZEN3'].memRenamingMaxStores = 15
+MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
+MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
+MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
+MicroArchConfigs['ADL-E'].memRenamingLatestStore = True
+MicroArchConfigs['ADL-E'].memRenamingAddressForms = 'noIndexedRMW'
