@@ -329,6 +329,61 @@ Known limits:
 - ADL-P: the rule is about 0.3 cycles short with two 3-cycle uops beside a chain, and too slow when 3-cycle uops already saturate
   port 1.
 
+### Loads find their store by address, not by how it is written (`addr-match`)
+
+A load was matched to an earlier store only if base, index, scale and displacement agreed one by one (each register as an abstract value).
+`mov rax, [rdi]; add rax, 1; mov [rdi+8], rax; add rdi, 8` therefore had no chain through memory: predicted 1.4 cycles per iteration
+on ICX, measured 6.6; with four adds 2.0 against 9.0. `canonicalAddresses` (`119c286`, off by default; `CanonicalAddresses` in `utils.py`)
+writes an address as a sum of symbols with coefficients plus an offset, and two operands with the same sum have the same address:
+
+- displacements and constants added to a register are one offset: pointers and indexes that advance, `sub rsp, 32` between store and load,
+  push, pop, call and ret; `base + index*1` is symmetric;
+- LEA, ADD, SUB, INC, DEC, MOV, zero idioms, 32-bit results, `movsxd`, `cdqe`, `movzx`, `movsx` by exact mnemonic; the same operation on the
+  same value gives the same symbol. MOV of an immediate to an 8- or 16-bit register gives a symbol for the value below the write and the
+  constant, so `mov cl, 3` leaves the same value in each iteration;
+- RIP-relative operands are resolved with the position of the instruction;
+- the static dependency graph (`facile.py`) uses the same addresses, except for loads that the simulator renames.
+
+It is on for ICX, ZEN3, ADL-P and ADL-E (`aafa9da`). When a load found this way can be memory-renamed (0 cycles instead of forwarding) comes
+from 457 probe loops on the four CPUs (`mayBeMemRenamed`):
+
+| CPU | A load that only the canonical address matches is renamed if | Parameters |
+|---|---|---|
+| ICX | never (no memory renaming); forwarded | |
+| ZEN3 | the store is the latest execution of its instruction and at most 15 stores are in between; **these conditions apply to every load** | `memRenamingLatestStore`, `memRenamingMaxStores` 15, `memRenamingRulesForAll` |
+| ADL-P | the store is the latest execution of its instruction, and both addresses are base + displacement (no index, not RIP-relative) | `memRenamingLatestStore`, `memRenamingAddressForms` `'baseDisp'` |
+| ADL-E | the store is the latest execution of its instruction; not for a read-modify-write instruction with an index | `memRenamingLatestStore`, `memRenamingAddressForms` `'noIndexedRMW'` |
+
+Scores at `-minCycles 1000` (not comparable with the numbers at 3000 of round 15); the rule was written before any score, two variants were
+scored (the conditions on added matches only, or on all loads), and a third pass followed a bug fix (8- and 16-bit immediates):
+
+| | Loops | Dev ≤10 % (per library), before -> after | 95 % interval of the difference | in / out | development predictions changed | guard sets |
+|---|---:|---:|---:|---:|---:|---|
+| ICX | 1,029 | 84.41 -> 84.48 % | +0.00 to +0.23 | 1 / 0 | 1 | +0.0 to +0.1 |
+| ZEN3 | 961 | 77.35 -> 77.35 % | 0 | 0 / 0 | 12 | +0.0 to +0.1 |
+| ADL-P | 874 | 88.91 -> 89.00 % | +0.00 to +0.25 | 1 / 0 | 1 | +0.0 to +0.1 |
+| ADL-E | 829 | 75.64 -> 75.72 % | +0.00 to +0.25 | 1 / 0 | 1 | no measurements |
+
+Real loops rarely need it: 4 or 5 development loops per CPU have a load with a new match, all through a moving pointer, and one prediction
+changes on every CPU (spng `defilter_sub2`, GCC -O2: measured 2.96 / 3.11 / 3.72 / 3.50 on ICX / ZEN3 / ADL-P / ADL-E, before 1.44 / 1.27 /
+1.00 / 1.46, now 3.00 / 4.50 / 3.50 / 3.50). The other 11 on ZEN3 come from the limit of 15 stores: 7 move toward the measurement and 4
+away (at `-minCycles 10000` 9 and 2). Of the guard loops, 3 (ICX), 5 (ZEN3) and 1 (ADL-P) change, all toward the measurement. Probe loops for
+moving pointers, stack frames and widths (148 per CPU) within 10 %: ICX 32 -> 73, ZEN3 57 -> 101, ADL-P 65 -> 106, ADL-E 41 -> 62. The
+output of the 12 original Intel configurations is byte-identical on 1,980 loops. The held-out split was not scored.
+Cost: 17 to 20 % more simulation time on 100 development loops at 1,000 cycles, 15 to 18 % on five loops at 10,000.
+Tests: `microbench/test_addresses.py`.
+
+Not modeled:
+- pointers set up outside the loop (`lea rdi, [rsi+8]` before it) or loaded from memory, and strides in a register that is set outside the
+  loop: the addresses are treated as different, as before;
+- other partial register writes (`mov cl, dl`, `add cl, 1`) give an unknown value;
+- ADL-P: a store and a load with the same indexed or RIP-relative operand are still renamed (`mov [rsi+rcx*8], rax` and its reload with four
+  adds: measured 9.0, predicted 4.0), ADL-E: indexed read-modify-write (measured 7.0, predicted 1.0 to 2.0). `memRenamingRulesForAll` fixes
+  both, but no development loop changes with it, so the rule left it off;
+- ICX: short chains through memory take about 1.5 cycles more than forwarding explains (one add: 7.5, predicted 6.0);
+- pairing of stores on ports 4 and 9 still compares the operands one by one;
+- a matched store never expires, and the tables grow by one entry per executed store, as the old one did.
+
 ## 3. Validation harness (`microbench/`)
 
 - `microbench/fuzz/`: random-loop generator, perf measurement, scoring (`fuzz_report.py`), held-out sets.

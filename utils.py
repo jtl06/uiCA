@@ -101,8 +101,8 @@ class CanonicalAddresses:
    operands have the same address if their linear forms (base + scale * index + displacement) are equal; if only the offsets differ, the distance
    is known; otherwise the addresses are treated as different.
    Followed are MOV, LEA, ADD, SUB, INC, DEC, zero idioms, sign and zero extensions (32 and 64 bits; by exact mnemonic), and the implicit changes of
-   RSP; every other instruction gives its destination a new symbol (also 8- and 16-bit writes: with 'mov cl, 3' in the loop, RCX is another
-   value in each iteration, although it does not change). A 32-bit result is a truncated value with its own symbol: it is not
+   RSP; every other instruction gives its destination a new symbol (also 8- and 16-bit writes, except MOV of an immediate, see
+   __insertBytes). A 32-bit result is a truncated value with its own symbol: it is not
    related to the 64-bit value, but constants added to it are followed as if it never wrapped around (a loop counter in a 32-bit register).
    RIP-relative operands are resolved with the position of the instruction. A displacement of 0 is a relocation that was not applied (object
    files): such operands have the same address if they are written alike, as in the operand-by-operand comparison."""
@@ -113,6 +113,7 @@ class CanonicalAddresses:
       self.loadValueNumbering = loadValueNumbering
       self.symbols = count(0)
       self.derivedSymbols = {} # (operation, operands) -> symbol, so that the same operation on the same value gives the same symbol
+      self.partialWrites = {} # symbol -> (value below the write, bytes 0 and 1 where known) (see __insertBytes)
       self.symbols32 = set() # symbols of values that are known to fit into 32 bits
       self.regs = {} # canonical register -> (terms, offset)
       self.memValues = {} # address -> (width, value) (loadValueNumbering)
@@ -199,6 +200,23 @@ class CanonicalAddresses:
          return (terms, offset - 2**32 if (offset >= 2**31) else offset)
       return (self.__derived(('sext32', terms))[0], offset)
 
+   def __insertBytes(self, value, reg, immediate):
+      # an immediate written to an 8- or 16-bit register: a symbol for the value below the write and the constants in its two low bytes, so that
+      # the same write in each iteration ('mov cl, 3') leaves the same value
+      low = high = None
+      terms, offset = value
+      if (offset == 0) and (len(terms) == 1) and (terms[0][1] == 1) and (terms[0][0] in self.partialWrites):
+         (terms, offset), low, high = self.partialWrites[terms[0][0]]
+      if reg in High8Regs:
+         high = immediate & 0xFF
+      else:
+         low = immediate & 0xFF
+         if getRegSize(reg) == 16:
+            high = (immediate >> 8) & 0xFF
+      result = self.__derived(('bytes', terms, offset, low, high))
+      self.partialWrites[result[0][0][0]] = ((terms, offset), low, high)
+      return result
+
    def __evaluate(self, memAddr, instr):
       base, index = memAddr.get('base'), memAddr.get('index')
       value = ((), memAddr.get('disp') or 0)
@@ -219,10 +237,12 @@ class CanonicalAddresses:
       # the value that the instruction writes to its (only) output register; None if unknown
       outReg = instr.outputRegOperands[0].reg
       size = getRegSize(outReg)
-      if (outReg not in GPRegs) or (size not in (32, 64)):
-         return None
       mnemonic = self.__mnemonic(instr)
       inputs = [op.reg for op in instr.inputRegOperands]
+      if (outReg in GPRegs) and (size in (8, 16)) and (mnemonic == 'MOV') and (instr.immediate is not None) and (inputs == [outReg]):
+         return self.__insertBytes(self.__getReg(outReg), outReg, instr.immediate)
+      if (outReg not in GPRegs) or (size not in (32, 64)):
+         return None
       value = None
       if instr.inputMemOperands or instr.outputMemOperands:
          width = movWidth(instr.instrStr, MOV_LOAD)

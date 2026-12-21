@@ -55,6 +55,23 @@ T = [
    ('mov r32 is not mov r64',     'mov edx, ecx; mov [rsi+rcx], rax; mov rax, [rsi+rdx]; add rax, 1',               {2: None}, {2: (1, 0)}),
    ('add cl is not add rcx',      'mov [rsi+rcx+1], rax; add cl, 1; mov rax, [rsi+rcx]; add rax, 1',                {2: None}, {2: None}),
    ('add ecx is not add rcx',     'mov [rsi+rcx+1], rax; mov rdx, rcx; add edx, 1; mov rax, [rsi+rdx]; add rcx, rbx', {3: None}, {3: None}),
+   # 8- and 16-bit writes of an immediate
+   ('mov cl, imm: every iteration', 'mov cl, 3; mov rax, [rsi+rcx*8]; add rax, 1; mov [rsi+rcx*8], rax',            {1: (3, 1)}, {1: (3, 1)}),
+   ('mov r8b, imm: every iteration', 'mov r8b, 0xa; mov rax, [rsi+r8*8]; add rax, 1; mov [rsi+r8*8], rax',          {1: (3, 1)}, {1: (3, 1)}),
+   ('mov cx, imm: every iteration', 'mov cx, 0x1234; mov rax, [rsi+rcx*8]; add rax, 1; mov [rsi+rcx*8], rax',       {1: (3, 1)}, {1: (3, 1)}),
+   ('mov ch, imm: every iteration', 'mov ch, 3; mov rax, [rsi+rcx*8]; add rax, 1; mov [rsi+rcx*8], rax',            {1: (3, 1)}, None),
+   ('mov cl and ch: every iteration', 'mov cl, 3; mov ch, 4; mov rax, [rsi+rcx*8]; add rax, 1; mov [rsi+rcx*8], rax', {2: (4, 1)}, None),
+   ('mov cl, imm twice',          'mov cl, 3; mov [rsi+rcx], rax; mov cl, 3; mov rax, [rsi+rcx]; add rax, 1',       {3: (1, 0)}, {3: (1, 0)}),
+   ('mov cl, other constant',     'mov cl, 3; mov [rsi+rcx], rax; mov cl, 4; mov rax, [rsi+rcx]; add rax, 1',       {3: None}, {3: (1, 0)}),
+   ('mov cl and back',            'mov cl, 3; mov [rsi+rcx], rax; mov cl, 4; mov rbx, [rsi+rcx]; mov cl, 3; mov rax, [rsi+rcx]; add rax, 1', {3: None, 5: (1, 0)}, None),
+   ('mov ch is not mov cl',       'mov cl, 3; mov [rsi+rcx], rax; mov rcx, rbx; mov ch, 3; mov rax, [rsi+rcx]; mov rcx, rbx', {4: None}, None),
+   ('mov cx = mov cl + mov ch',   'mov rcx, rbx; mov cx, 0x403; mov [rsi+rcx], rax; mov rcx, rbx; mov cl, 3; mov ch, 4; mov rax, [rsi+rcx]', {6: (2, 0)}, None),
+   ('mov cl, imm: other value below', 'mov cl, 3; mov [rsi+rcx], rax; mov rcx, rbx; mov cl, 3; mov rax, [rsi+rcx]; imul rbx, rbx', {4: None}, {4: None}),
+   ('mov cl, imm: changed between', 'mov cl, 3; mov [rsi+rcx], rax; add rcx, 256; mov cl, 3; mov rax, [rsi+rcx]',   {4: None}, {4: None}),
+   ('mov cl, dl is unknown',      'mov [rsi+rcx], rax; mov cl, dl; mov rax, [rsi+rcx]; add rax, 1',                 {2: None}, {2: (0, 0)}),
+   ('tensorflow_s1_2385',         'mov rdx, [r13+rcx*8+0x18]; add qword ptr [rdx], 1; mov [rax+rcx*8+0x18], rdx; mov cl, 3; cmp rcx, r12', {0: None, 1: (1, 1)}, {0: None, 1: (1, 1)}),
+   ('tensorflow_s3_2306',         'mov r11, [rdi+r8*8]; add qword ptr [r11], 1; mov [rsi+r8*8], r11; mov r8b, 0xa; mov rdx, [rbp+0x10]; cmp rdx, 0xa',
+                                  {0: None, 1: (1, 1), 4: None}, {0: None, 1: (1, 1), 4: None}),
    ('lea r32',                    'lea edx, [rcx+1]; mov [rsi+rcx+1], rax; mov rax, [rsi+rdx]; add rcx, rbx',       {2: None}, {2: None}),
    ('lea r32, both 32-bit',       'mov ecx, ebx; lea edx, [rcx+1]; mov [rsi+rcx+1], rax; mov rax, [rsi+rdx]; add rbx, rbp', {3: (2, 0)}, {3: None}),
    ('zero idiom',                 'mov [rsi+rcx], rax; xor ecx, ecx; mov rax, [rsi+rcx]; mov rcx, [rbx]',           {2: None, 3: None}, None),
@@ -103,7 +120,8 @@ def main():
          cfg.canonicalMatchRenamed = True
          for name, _, new, old in T:
             expected = new if canonical else old
-            if (expected is None) or (cpu == 'SKL' and 'wider store' in name): # (SKL: storeForwardOverlap is off)
+            if (expected is None) or (cpu == 'SKL' and ('wider store' in name or name.startswith('tensorflow'))):
+               # (SKL: storeForwardOverlap and loadValueNumbering are off)
                continue
             got = matches(code[name], cfg); n += 1
             if got != expected:
