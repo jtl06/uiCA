@@ -481,7 +481,7 @@ class Renamer:
                self.lastRegMergeIssued = firstUnfusedUop
                break
 
-         if firstUnfusedUop.prop.isFirstUopOfInstr and firstUnfusedUop.prop.instr.isSerializingInstr and not self.reorderBuffer.isEmpty():
+         if firstUnfusedUop.prop.isFirstUopOfInstr and firstUnfusedUop.prop.instr.isSerializingInstr and not self.reorderBuffer.allUopsCompleted():
             break
          fusedUops = lamUop.getFusedUops()
          extraSlots = 0
@@ -1535,6 +1535,12 @@ class ReorderBuffer:
    def isEmpty(self):
       return not self.uops
 
+   def allUopsCompleted(self):
+      # whether a serializing instruction can be issued (called before the retirement of the cycle, i.e., self.clock is the previous cycle)
+      if not self.uArchConfig.retireDelay:
+         return self.isEmpty()
+      return all((u.executed is not None and u.executed < self.clock) for fusedUop in self.uops for u in fusedUop.getUnfusedUops())
+
    def isFull(self):
       w = self.uArchConfig.issueWidth
       if len(self.uops) + w > self.uArchConfig.RBWidth:
@@ -1571,11 +1577,12 @@ class ReorderBuffer:
 
    def retireUops(self, clock):
       nRetiredInSameCycle = 0
+      completedBefore = clock - self.uArchConfig.retireDelay
       for _ in range(0, self.uArchConfig.retireWidth):
          if not self.uops: break
          fusedUop = self.uops[0]
          unfusedUops = fusedUop.getUnfusedUops()
-         if all((u.executed is not None and u.executed < clock) for u in unfusedUops):
+         if all((u.executed is not None and u.executed < completedBefore) for u in unfusedUops):
             self.uops.popleft()
             self.retireQueue.append(fusedUop)
             fusedUop.retired = clock
@@ -1584,7 +1591,7 @@ class ReorderBuffer:
             if self.uArchConfig.storeForwardFailCommit:
                for uop in unfusedUops:
                   if uop.prop.isStoreDataUop and (uop.storeBufferEntry is not None):
-                     self.writeStore(uop.storeBufferEntry, clock)
+                     self.writeStore(uop.storeBufferEntry, completedBefore)
             if self.memBuffers:
                l, s = countLoadsAndStores(fusedUop)
                self.nLoads -= l

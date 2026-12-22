@@ -392,6 +392,9 @@ class MicroArchConfig:
       # registers (without sign extension), or 16 bytes into XMM registers from a store of at least 4 bytes; the value is available
       # storeForwardDelay + this many cycles after the store's address and data, and the load only waits for older stores of the other bytes
       self.storeForwardPartialDelay = None
+      # if > 0: a fused uop retires only this many cycles later than its results allow; the stores are written to the cache as without this
+      # (storeForwardFailCommit), and a serializing instruction does not wait for the retirement, only for the results
+      self.retireDelay = 0
 
    @property
    def rmwForwardDelay(self):
@@ -1205,3 +1208,9 @@ MicroArchConfigs['ICX'].storeForwardFailDelay = 13
 
 # Round 17, third part (perf, Xeon Gold 6314U). SHA256RNDS2 and SHA1RNDS4 share one unit: one of them every 3 cycles
 MicroArchConfigs['ICX'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
+
+# A fused uop leaves the reorder buffer (and the load and store buffer) 7 cycles after its result (probes of the three buffers). Its vector registers are
+# free 7 cycles after that, of 192: a fit to step probes of the register file.
+MicroArchConfigs['ICX'].retireDelay = 7
+MicroArchConfigs['ICX'].vecRegFileSize = 192
+MicroArchConfigs['ICX'].vecRegFreeDelay = 7
