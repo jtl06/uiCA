@@ -406,7 +406,8 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
       isPureStore = (category in ['DATAXFER', 'PUSH'])
       nALU = (macroOps - 1) if (isPureStore or macroOps > 1) else macroOps
    if category in ['NOP', 'WIDENOP']:
-      nALU = 0
+      # also with a memory operand: no load (perf, Ryzen 7 7735U: 4 'nop [rax+rax*1+d]' and 12 one-byte NOPs: 3.00 cycles)
+      nALU = nLoad = nStore = 0
 
    aluPorts = AMD_PORTS_FOR_ICLASS.get(iclass, AMD_PORTS_FOR_CATEGORY.get(category, AMD_ALU))
    aluPcs = ([aluPorts] + [AMD_ALU] * (nALU - 1)) if nALU else []
