@@ -585,6 +585,8 @@ class Renamer:
                            self.recordAppendStore(id(uop.prop.memAddr), address, sbe)
                      if self.uArchConfig.memRenamingWidths and ((sbe.width not in self.uArchConfig.memRenamingWidths) or uop.prop.instr.instrStr.startswith('CALL')):
                         sbe.renamable = False
+                     if self.uArchConfig.memRenamingNotFromVector and isVecOp(uop.prop.instr.instrStr):
+                        sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
                         if any(self.foldedWidth.get(getCanonicalReg(op.reg), 0) > sbe.width for op in uop.prop.instr.inputRegOperands):
                            sbe.renamable = False

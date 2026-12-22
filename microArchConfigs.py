@@ -330,6 +330,8 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # no load gets its value at rename from a store whose instruction has a vector register operand
+      self.memRenamingNotFromVector = False
       # implicit changes of RSP (PUSH, POP) and writes of AH, BH, CH, DH do not keep a loop out of the loop stream detector
       self.lsdStackAndHigh8 = False
       # once the microcode sequencer has delivered a uop, the uop cache does not go on to another block in the cycle in which it delivers the end of the
@@ -1151,5 +1153,7 @@ MicroArchConfigs['ADL-P'].vecRegFileSize = 292
 MicroArchConfigs['ADL-P'].wbFirstResult = True
 # storeForwardFailCommit has taken the place of the interval between failing loads
 MicroArchConfigs['ADL-P'].storeForwardFailInterval = 0
+# Loads that a store of a vector register serves are forwarded, not renamed (perf, Core i7-12650H P-core, round 17)
+MicroArchConfigs['ADL-P'].memRenamingNotFromVector = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
