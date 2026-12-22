@@ -1128,5 +1128,7 @@ MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
 MicroArchConfigs['ADL-P'].storeForwardAppend = True
 # SHA256RNDS2 and SHA1RNDS4 share one resource
 MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
+# MOVSS and MOVSD between two registers read the old value of their destination
+MicroArchConfigs['ADL-P'].movssMergeLatency = 1
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
