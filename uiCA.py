@@ -1384,7 +1384,7 @@ class MicrocodeSequencer:
       self.stalled = 0
       self.postStall = 0
       self.hasDelivered = False
-      self.lastInstrI = None # the last microcoded instruction
+      self.isAfterMicrocode = False # whether there was a microcoded instruction before
       # MicroArchConfig.microcodeAfterOddCycles: cycles since then in which the DSB was read, whether one of them continued after the loop branch, and
       # number of uops in the last one
       self.nDSBReads = 0
@@ -1417,17 +1417,15 @@ class MicrocodeSequencer:
 
    def getExtraCycles(self, instrI, prevUopSource):
       # MicroArchConfig.microcodeExtraCycles, microcodeAfterOddCycles
-      last = self.lastInstrI
       n = 0
-      if not ((last is not None) and (last.address + len(last.instr.opcode) // 2 == instrI.address)):
-         for prefix, afterDSB, afterMITE in self.uArchConfig.microcodeExtraCycles:
-            if instrI.instr.instrStr.startswith(prefix):
-               n = afterDSB if (prevUopSource == 'DSB') else afterMITE
-               break
-         if (self.uArchConfig.microcodeAfterOddCycles and (prevUopSource == 'DSB') and (last is not None) and (self.nDSBReads % 2 == 1)
-               and self.readPastLoopBranch and (self.nUopsInLastRead > 1)):
-            n += 1
-      self.lastInstrI = instrI
+      for prefix, afterDSB, afterMITE in self.uArchConfig.microcodeExtraCycles:
+         if instrI.instr.instrStr.startswith(prefix):
+            n = afterDSB if (prevUopSource == 'DSB') else afterMITE
+            break
+      if (self.uArchConfig.microcodeAfterOddCycles and (prevUopSource == 'DSB') and self.isAfterMicrocode and (self.nDSBReads % 2 == 1)
+            and self.readPastLoopBranch and (self.nUopsInLastRead > 1)):
+         n += 1
+      self.isAfterMicrocode = True
       self.nDSBReads = 0
       self.readPastLoopBranch = False
       return n
