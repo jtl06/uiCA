@@ -2452,10 +2452,11 @@ class Scheduler:
             if cls == 0:
                memReadyCycle = max(memReadyCycle, r)
                continue
-            # also the values between the uops of an instruction
-            vecCost = max(vecCost, vecCosts[cls])
-            if cls in (3, 4): # the latency in the data contains one cycle to another unit
-               r -= 1
+            inp = uop.prop.inputOperands[inpIdx]
+            if not (isinstance(inp, RegOperand) and (getCanonicalReg(inp.reg) in GPRegs)): # (also the values between the uops of an instruction)
+               vecCost = max(vecCost, vecCosts[cls])
+               if cls in (3, 4): # the latency in the data contains one cycle to another unit
+                  r -= 1
          if r > opReadyCycle:
             opReadyCycle = r
       if vecCosts:
