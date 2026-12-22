@@ -45,6 +45,7 @@ class Instr:
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch
+   eliminatedPorts = None # zero idioms and additions computed by the renamer: the ports that they would have (see MicroArchConfig.portRankEliminated)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
                 lcpStall, implicitRSPChange, mayBeEliminated, complexDecoder, nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr,
@@ -556,6 +557,12 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   baseRegs = [m.get('base') for m in instrD['memOperands'].values() if m.get('base')]
                   if baseRegs:
                      instruction.foldedInputReg = getCanonicalReg(baseRegs[0])
+            if uArchConfig.portRankEliminated and (not uops) and (not mayBeEliminated):
+               if instruction.foldedInputReg is not None:
+                  from instrData.uArchInfo import ALUPorts
+                  instruction.eliminatedPorts = ALUPorts[uArchConfig.name]
+               elif sameReg and perfData.get('ports'):
+                  instruction.eliminatedPorts = list(next(iter(perfData['ports'])))
             if uArchConfig.memoryRenaming == 'data':
                instruction.memRenaming = bool(perfData.get('memRename'))
             elif uArchConfig.memoryRenaming == 'latency':

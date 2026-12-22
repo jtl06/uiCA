@@ -293,6 +293,11 @@ class MicroArchConfig:
       # count as one line for pairing (ports 4 and 9) when their effective displacements are less than 64 bytes apart
       self.storePairFoldedOffsets = storePairFoldedOffsets
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
+      # portAssignment 'ICL', if > 0: how a uop with several possible ports chooses among them (sorted by usage) in slot s of its issue group: the
+      # rank is the number of uops with exactly the same possible ports in the portRankWindow slots before it, plus one for every slot before these
+      self.portRankWindow = 0
+      # with portRankWindow: eliminated moves, zero idioms and additions computed by the renamer count as uops with the ports they would have
+      self.portRankEliminated = False
 
    @property
    def rmwForwardDelay(self):
@@ -990,3 +995,10 @@ MicroArchConfigs['ADL-P'].IQWidth = 70
 MicroArchConfigs['ADL-P'].DSBSets = 64
 MicroArchConfigs['ADL-P'].DSBSetWays = 7
 MicroArchConfigs['ADL-P'].DSBSetRetain = 1
+# Port of a uop with several possible ports (perf, Core i7-12650H P-core and Xeon Gold 6314U, round 17: port counters after LFENCE and a chain that
+# keeps all uops waiting; exact port counts of 956 of 956 and 914 of 936 loops, before 364 and 412): the rule of the last two slots of the issue group
+# had to be replaced. A window of 1 or 3 slots, or uops with overlapping ports, fit at most 40 % of the loops. Eliminated instructions count on both
+# CPUs in every loop where it matters (41 of 41, 34 of 34); on ICX the development loops lose with it, so it is off there.
+MicroArchConfigs['ICX'].portRankWindow = 2
+MicroArchConfigs['ADL-P'].portRankWindow = 2
+MicroArchConfigs['ADL-P'].portRankEliminated = True

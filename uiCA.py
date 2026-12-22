@@ -1703,10 +1703,20 @@ class Scheduler:
 
       return True
 
+   def getPortsForRank(self, uop):
+      # MicroArchConfig.portRankWindow, portRankEliminated: the ports with which a uop counts for the uops after it (None: it does not count)
+      if not self.uArchConfig.portRankEliminated:
+         return None if uop.eliminated else uop.prop.possiblePorts
+      return uop.prop.possiblePorts or uop.prop.instr.eliminatedPorts
+
    def addNewUops(self, clock, newUops, issueSlots):
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
       groupPortUsage = {} # MicroArchConfig.aguGroupPort: uops of this group per port
+      rankWindow = self.uArchConfig.portRankWindow
+      if rankWindow:
+         # MicroArchConfig.portRankWindow: the possible ports of the uops in each slot
+         portsInSlot = [[frozenset(ports) for uop in fusedUop.getUnfusedUops() for ports in [self.getPortsForRank(uop)] if ports] for fusedUop in newUops]
       nTakenBranches = 0
       for issueSlot, fusedUop in enumerate(newUops):
          for uop in fusedUop.getUnfusedUops():
@@ -1752,6 +1762,9 @@ class Scheduler:
                elif uop.prop.possiblePorts == ['7', '8']:
                   port = self.nextP78Port
                   self.nextP78Port = '8' if (self.nextP78Port == '7') else '7'
+               elif rankWindow:
+                  firstSlot = max(0, issueSlot - rankWindow)
+                  port = sortedPorts[(firstSlot + sum(slotPorts.count(PC) for slotPorts in portsInSlot[firstSlot:issueSlot])) % len(sortedPorts)]
                elif issueSlot == 4:
                   port = sortedPorts[0]
                elif (issueSlot == 3) and (nPC == 0) and (len(sortedPorts) > 1):
