@@ -27,7 +27,7 @@ from utils import *
 from x64_lib import *
 
 class UopProperties:
-   __slots__ = ('instr', 'possiblePorts', 'inputOperands', 'outputOperands', 'latencies', 'divCycles', 'isLoadUop', 'forwardDelay', 'forwardFailDelay', 'failCommit',
+   __slots__ = ('instr', 'possiblePorts', 'inputOperands', 'outputOperands', 'latencies', 'divCycles', 'isLoadUop', 'forwardDelay', 'forwardFailDelay', 'failCommit', 'wideForwardDelay',
                 'isStoreAddressUop', 'memAddr', 'isStoreDataUop', 'isFirstUopOfInstr', 'isLastUopOfInstr', 'isRegMergeUop', 'renameKeys')
 
    def __init__(self, instr, possiblePorts, inputOperands, outputOperands, latencies, divCycles=0, isLoadUop=False, isStoreAddressUop=False, memAddr=None,
@@ -42,6 +42,7 @@ class UopProperties:
       self.forwardDelay = 0 # store-forwarding delay for load uops, set in computeUopProperties
       self.forwardFailDelay = 0 # additional delay if the load is wider than the store (MicroArchConfig.storeForwardFailDelay)
       self.failCommit = None # MicroArchConfig.storeForwardFailCommit, storeForwardFailLoads, storeForwardPartialDelay
+      self.wideForwardDelay = 0 # additional delay if the store has 256 bits (MicroArchConfig.wideStoreForwardDelay)
       self.isStoreAddressUop = isStoreAddressUop
       self.memAddr = memAddr
       self.isStoreDataUop = isStoreDataUop
@@ -409,6 +410,8 @@ class RenamedOperand:
             memReady += self.uop.prop.forwardFailDelay
          elif self.uop.forwardsEarly:
             memReady -= 1
+         if sb.width == 256:
+            memReady += self.uop.prop.wideForwardDelay
          self.__ready = max(self.uop.dispatched + lat, memReady)
          fs = self.uop.failSerial
          if fs is not None:
@@ -2355,7 +2358,7 @@ class Scheduler:
 
    def processPendingUops(self, clock):
       for uop in sorted(self.pendingUops, key=attrgetter('idx')): # program order (iterating over the set itself would make the result depend on memory addresses)
-         finishTime = uop.dispatched + 2
+         finishTime = uop.dispatched + (self.uArchConfig.storeDataFinish if uop.prop.isStoreDataUop else 2)
          if uop.prop.isFirstUopOfInstr and (uop.prop.instr.TP is not None):
             finishTime = max(finishTime, uop.dispatched + uop.prop.instr.TP)
 
@@ -2783,7 +2786,9 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
          if uArchConfig.vectorStoreForwardDelay:
             vecOut = [op.reg for op in instr.outputRegOperands if 'MM' in op.reg]
             if vecOut:
-               loadUopProps[-1].forwardDelay += uArchConfig.vectorStoreForwardDelay[1 if any(r.startswith(('YMM', 'ZMM')) for r in vecOut) else 0]
+               wide = any(r.startswith(('YMM', 'ZMM')) for r in vecOut) and (not uArchConfig.wideStoreForwardDelay)
+               loadUopProps[-1].forwardDelay += uArchConfig.vectorStoreForwardDelay[1 if wide else 0]
+         loadUopProps[-1].wideForwardDelay = uArchConfig.wideStoreForwardDelay
          loadUopProps[-1].forwardFailDelay = uArchConfig.storeForwardFailDelay
          if uArchConfig.storeForwardFailCommit:
             loadUopProps[-1].failCommit = (*uArchConfig.storeForwardFailCommit, uArchConfig.storeForwardFailLoads, uArchConfig.storeForwardPartialDelay)

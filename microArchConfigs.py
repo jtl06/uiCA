@@ -274,6 +274,11 @@ class MicroArchConfig:
       #   for the same store share a cycle.
       # It replaces storeForwardFailDelay and storeForwardFailInterval and needs canonicalAddresses.
       self.storeWriteBuffer = None
+      # if > 0, a load that gets its value from a 256-bit store waits this many cycles more, and the first value of vectorStoreForwardDelay holds for all
+      # vector registers
+      self.wideStoreForwardDelay = 0
+      # number of cycles after its dispatch in which a store-data uop is finished (for the retirement)
+      self.storeDataFinish = 2
       # if True, an instruction that uses RSP after a PUSH, POP, CALL or RET needs no stack-synchronization uop
       self.noStackSyncUops = False
       # AMD: if True, the ALU slots that widening multiplies and moves from a vector to a general-purpose register lose (Instr.extraUops) coincide with those
@@ -1087,6 +1092,9 @@ MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
+# perf, Ryzen 7 7735U (round 17): the width of the store counts, not that of the destination of the load
+MicroArchConfigs['ZEN3'].wideStoreForwardDelay = 1
+MicroArchConfigs['ZEN3'].storeDataFinish = 1
 MicroArchConfigs['ZEN3'].idiomWritesFlags = True # see AMD_SAME_REG_NO_UOP_RE in convertXML.py
 # Failed store forwarding (perf, Ryzen 7 7735U, round 17): the load waits until the store has entered the write buffer. The 5 entries and the block of 32
 # bytes have little support, the other numbers are from probes ('mov rax, [rsp+8]; mov [rsp+8], eax', a load that is wider than the store: 18 cycles)
