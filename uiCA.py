@@ -398,6 +398,7 @@ class Renamer:
 
       renamerUops = []
       nEntries = 0 # entries of the IDQ that are issued in this cycle
+      nUnlaminated = 0 # those with several fused uops
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
       nExtraSlots = self.microcodeSlots # MicroArchConfig.twoSlotIndexedMem
       microcoded = None # MicroArchConfig.microcodeDispatch: the instruction of which the group consists
@@ -433,6 +434,10 @@ class Renamer:
             extraSlots = firstUnfusedUop.prop.instr.nExtraIssueSlots
          if len(renamerUops) + nExtraSlots + len(fusedUops) + extraSlots > self.uArchConfig.issueWidth:
             break
+         if len(fusedUops) > 1:
+            if self.uArchConfig.unlaminatedPerCycle and (nUnlaminated >= self.uArchConfig.unlaminatedPerCycle):
+               break # MicroArchConfig.unlaminatedPerCycle
+            nUnlaminated += 1
          if self.uArchConfig.unlaminatedStartEntries and (len(fusedUops) > 1) and (nEntries >= self.uArchConfig.unlaminatedStartEntries):
             break # MicroArchConfig.unlaminatedStartEntries
          if self.uArchConfig.memOpsPerGroup:

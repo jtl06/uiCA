@@ -340,6 +340,9 @@ class MicroArchConfig:
       self.firstStoreWrittenAlone = False
       # with storeForwardFailCommit: if this many loads have already waited for the store, a further one needs 'repeat' more cycles (None: no limit)
       self.storeForwardFailLoads = None
+      # if > 0: at most this many unlaminated uops (entries of the instruction queue with several issue slots) are issued per cycle; the next one starts the
+      # next issue group
+      self.unlaminatedPerCycle = 0
       # port behind which integer divides have a divider of their own (None: they use the divider behind dividerPort). A divide waits in a queue of its
       # own; when it goes, the port takes no other uop for intDividerPortCycles cycles (one cycle for an 8- or 16-bit divisor)
       self.intDividerPort = None
@@ -1104,5 +1107,7 @@ MicroArchConfigs['ADL-P'].storeForwardFailDelay = 13
 # divides keep port 1 busy for two cycles, 8- and 16-bit ones for one; FP divides in parallel are not slower. Within 5 %: 0 -> 52 of 73)
 MicroArchConfigs['ADL-P'].intDividerPort = '1'
 MicroArchConfigs['ADL-P'].intDividerPortCycles = 2
+# At most two unlaminated uops are issued per cycle (perf, Core i7-12650H P-core, round 17; loops where the rule matters within 5 %: 5 -> 44 of 48)
+MicroArchConfigs['ADL-P'].unlaminatedPerCycle = 2
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
