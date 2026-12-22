@@ -2402,7 +2402,7 @@ class Scheduler:
                                                                                         or uop.prop.isStoreDataUop):
          vecCosts = self.uArchConfig.vecBypassCosts[vecReaderRow(uop)]
          if BLENDV_RE.match(uop.prop.instr.instrStr) is None:
-            vecCost = max([vecCosts[vecValueClass(o)] for o in uop.oldDests if vecValueClass(o)], default=0)
+            vecCost = max([vecCosts[vecValueClass(o)] for o in uop.oldDests], default=0)
       for inpIdx, renInpOp in enumerate(uop.renamedInputOperands):
          r = renInpOp.getReadyCycle()
          if r is None:
@@ -2448,17 +2448,16 @@ class Scheduler:
                and (not uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop) and crossesClusters(renInpOp.uop, uop)):
             clusterDelay = self.uArchConfig.clusterBypassDelay * (2 if ROUND_RE.match(uop.prop.instr.instrStr) else 1)
          if vecCosts:
-            inp = uop.prop.inputOperands[inpIdx]
             cls = vecValueClass(renInpOp)
             if (renInpOp.uop is None) and (vecInstrName(uop.prop.instr.instrStr) in self.uArchConfig.zeroLiveInOperands):
                cls = 5
             if cls == 0:
                memReadyCycle = max(memReadyCycle, r)
                continue
-            if isinstance(inp, RegOperand) and ('MM' in inp.reg):
-               vecCost = max(vecCost, vecCosts[cls])
-               if cls in (3, 4): # the latency in the data contains one cycle to another unit
-                  r -= 1
+            # also the values between the uops of an instruction
+            vecCost = max(vecCost, vecCosts[cls])
+            if cls in (3, 4): # the latency in the data contains one cycle to another unit
+               r -= 1
          if r > opReadyCycle:
             opReadyCycle = r
       if vecCosts:

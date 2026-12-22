@@ -312,8 +312,8 @@ class MicroArchConfig:
       # with wbGprOnly: of two general-purpose register results (MUL, MULX), the first one counts
       self.wbFirstResult = False
       # Delays between the vector units: a table of rows (the reading uop, see vecReaderRow in uiCA.py) and columns (what made the value: memory or
-      # nothing in the loop, other, integer, multiply-add unit, AES, zero idiom; see vecValueClass). The largest entry over a uop's vector register
-      # operands and the old value of its destination register is added to its last operand
+      # nothing in the loop, other, integer, multiply-add unit, AES, zero idiom; see vecValueClass). The largest entry over a uop's operands
+      # and the old value of its destination register is added to its last operand
       self.vecBypassCosts = ()
       # with vecBypassCosts: instructions (first word, without a leading V) for which an operand that the loop never writes counts as a zero idiom
       self.zeroLiveInOperands = ()
