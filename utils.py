@@ -311,6 +311,101 @@ def addressStreams(instructions):
          return streams
 
 
+class AppendRule:
+   """The loads and stores of a loop that append to a stream (see MicroArchConfig.storeForwardAppend). Operands are identified by the id of their memAddr.
+   - A register is a position if its value at the start of an iteration depends, through registers without a load in between, on its own value at the
+     start of an earlier one, and a loaded value goes into it. The stream of an operand is the set of the
+     registers at the start of the iteration on which its address depends in this way.
+   - A stream has no appending stores if a value loaded from it goes through registers into the address of a load from it (records with lengths).
+   - A load and the next store to the same address are a pair if the stream contains a position, they are in the same stream, the store is wider, the
+     loaded value goes through registers into the stored value in the same iteration, and the address does not move in steps of at least the width of the store (scale of the
+     index, with a base that is not a position).
+   - If the loop writes something else at the position of such a store (same terms, other offset, not a store of a pair), no load reads from it."""
+   def __init__(self, instructions, loadValueNumbering):
+      self.streams = {} # of loads and stores
+      self.loadsOfStore = {} # store -> loads of its pairs
+      self.stores = set() # stores of pairs from which loads may read
+      if not any(instr.inputMemOperands for instr in instructions):
+         return
+      def names(ops):
+         return [getCanonicalReg(op.reg) for op in ops if hasattr(op, 'reg')]
+      def addressRegs(memAddr):
+         return [getCanonicalReg(r) for r in (memAddr.get('base'), memAddr.get('index')) if r]
+
+      # follow the registers until nothing changes: register -> (registers at the start of an iteration, loads) that its value depends on
+      def get(regs):
+         values = [state.get(r, (frozenset((r,)), frozenset())) for r in regs]
+         return (frozenset().union(*[v[0] for v in values]), frozenset().union(*[v[1] for v in values]))
+      state = {}
+      afterOne = None # after one iteration
+      while True:
+         start = dict(state)
+         addresses = {} # operand -> list with the dependences of its address registers
+         storedValues = {}
+         for instr in instructions:
+            for memOp in instr.inputMemOperands + instr.outputMemOperands:
+               addresses[id(memOp.memAddr)] = [get([r]) for r in addressRegs(memOp.memAddr)]
+            regs, loads = get(names(instr.inputRegOperands) + [r for memOp in instr.agenOperands for r in addressRegs(memOp.memAddr)])
+            value = (regs, loads | frozenset(id(memOp.memAddr) for memOp in instr.inputMemOperands))
+            for memOp in instr.outputMemOperands:
+               storedValues[id(memOp.memAddr)] = value
+            for r in names(instr.outputRegOperands):
+               state[r] = value
+         if afterOne is None:
+            afterOne = dict(state)
+            startRegs = {a: [regs for regs, _ in d] for a, d in addresses.items()}
+            self.streams = {a: frozenset().union(*regs) for a, regs in startRegs.items()}
+            merged = {a: value[1] for a, value in storedValues.items()} # store -> loads of the same iteration that its value depends on
+         for r, v in state.items():
+            v0 = start.get(r, (frozenset((r,)), frozenset()))
+            state[r] = (v[0] | v0[0], v[1] | v0[1])
+         if state == start:
+            break
+
+      # registers that depend on their own value of an earlier iteration
+      carried = set()
+      for r in afterOne:
+         reached, new = set(), {r}
+         while new:
+            new = set(q for p in new for q in (afterOne[p][0] if p in afterOne else (p,))) - reached
+            reached |= new
+         if r in reached:
+            carried.add(r)
+      positions = set(r for r in carried if state[r][1])
+      def isPosition(regs):
+         return not positions.isdisjoint(regs)
+
+      loads = [(id(memOp.memAddr), instr) for instr in instructions for memOp in instr.inputMemOperands]
+      records = set()
+      for a, _ in loads:
+         for _, fromLoads in addresses[a]:
+            if any(self.streams[b] == self.streams[a] for b in fromLoads):
+               records.add(self.streams[a])
+
+      canonical = CanonicalAddresses('diff', loadValueNumbering)
+      lastLoads = {} # address -> loads from it since the last store to it
+      storeAddresses = set() # (store, terms, offset)
+      for _ in range(3):
+         for instr in instructions:
+            for memOp in instr.inputMemOperands:
+               lastLoads.setdefault(canonical.getAddress(memOp.memAddr, instr, False), {})[id(memOp.memAddr)] = instr
+            for memOp in instr.outputMemOperands:
+               a, m = id(memOp.memAddr), memOp.memAddr
+               address = canonical.getAddress(m, instr, True)
+               canonical.recordStore(address, instr)
+               storeAddresses.add((a,) + address)
+               width = (memWidth(instr.instrStr) or 0) // 8
+               movesByWidth = m.get('index') and ((m.get('scale') or 1) >= width) and not (m.get('base') and isPosition(startRegs[a][0]))
+               for b, load in lastLoads.pop(address, {}).items():
+                  if ((self.streams[a] == self.streams[b]) and (self.streams[a] not in records) and isPosition(self.streams[a])
+                        and ((memWidth(load.instrStr) or 0) // 8 < width) and (b in merged[a]) and not movesByWidth):
+                     self.loadsOfStore.setdefault(a, set()).add(b)
+            canonical.finishInstr(instr)
+      self.stores = set(a for a in self.loadsOfStore
+                        if not any((b not in self.loadsOfStore) and (terms2 == terms) and (offset2 != offset)
+                                   for a2, terms, offset in storeAddresses if a2 == a for b, terms2, offset2 in storeAddresses))
+
+
 def storeCommitCycles(instructions, rule):
    # MicroArchConfig.storeCommitRule = (block size, unit, window, delay): the cycles per iteration that the stores of a loop need to leave the
    # store queue. Stores leave it in program order, one run per cycle; a run is a sequence of consecutive stores to one aligned block. A

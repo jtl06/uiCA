@@ -20,7 +20,7 @@ class MicroArchConfig:
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
                 vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False,
-                memOpsPerGroup=0, aguGroupPort=None, twoSlotIndexedMem=False, loadQueueSize=0, loadQueueHold=0, fpSchedulers=(), divCarriedRemainder=(), microcodeDispatch=()):
+                memOpsPerGroup=0, aguGroupPort=None, twoSlotIndexedMem=False, loadQueueSize=0, loadQueueHold=0, fpSchedulers=(), divCarriedRemainder=(), microcodeDispatch=(), storeForwardAppend=False):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -262,6 +262,9 @@ class MicroArchConfig:
       # in the D cycles from this one on, and it then takes the first S slots of the group after them (unless this group starts with another such
       # instruction). In the op cache it takes one slot and ends its entry; microcodeOps does not apply to it.
       self.microcodeDispatch = microcodeDispatch
+      # if True, loads that append to a stream ('movzx r12d, byte ptr [r9+r10]; or r15, r12; mov [r9+r10], r15; add r10, r13' with a loaded R13) get
+      # their data from the last store of the stream, although the distance is unknown (see AppendRule in utils.py); needs canonicalAddresses
+      self.storeForwardAppend = storeForwardAppend
       # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
       # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
       self.wbMaxOvertakes = wbMaxOvertakes
@@ -510,6 +513,7 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    loadQueueSize = 44,
    loadQueueHold = 9,
    fpSchedulers = (('kmo', 32), ('lnp', 32)),
+   storeForwardAppend = True,
    microcodeDispatch = ((('SHLD (R', 'SHRD (R'), 1, 1),
                         (('BSF (R16, R', 'BSF (R32, R', 'BSF (R64, R', 'CMPXCHG (R16', 'CMPXCHG (R32', 'CMPXCHG (R64'), 2, 0),
                         (('BSR (R16, R', 'BSR (R32, R', 'BSR (R64, R'), 3, 0)),

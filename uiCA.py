@@ -242,7 +242,7 @@ def getFoldedInputDelay(instr, uArchConfig: MicroArchConfig):
    return 0
 
 class Renamer:
-   def __init__(self, IDQ, reorderBuffer, uArchConfig: MicroArchConfig, initPolicy):
+   def __init__(self, IDQ, reorderBuffer, uArchConfig: MicroArchConfig, initPolicy, instructions):
       self.IDQ = IDQ
       self.reorderBuffer = reorderBuffer
       self.uArchConfig = uArchConfig
@@ -250,6 +250,10 @@ class Renamer:
       # MicroArchConfig.canonicalAddresses
       self.canonicalAddr = CanonicalAddresses(initPolicy, uArchConfig.loadValueNumbering) if uArchConfig.canonicalAddresses else None
       self.canonicalStores = {} # terms of the address -> {offset: most recent store there}
+      # MicroArchConfig.storeForwardAppend
+      self.append = AppendRule(instructions, uArchConfig.loadValueNumbering) if (uArchConfig.storeForwardAppend and self.canonicalAddr) else None
+      self.appendLoads = set() # loads of pairs whose store has been renamed
+      self.streamStores = {} # stream -> (operand, terms, entry) of its last store
       self.latestStores = {} # properties of a store-address uop -> its latest store (MicroArchConfig.memRenamingLatestStore)
 
       self.renameDict = {}
@@ -425,6 +429,10 @@ class Renamer:
                         address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
                         self.canonicalStores.setdefault(address[0], {})[address[1]] = sbe
                         self.canonicalAddr.recordStore(address, uop.prop.instr)
+                        if self.append and self.append.loadsOfStore:
+                           operand = id(uop.prop.memAddr)
+                           self.appendLoads |= self.append.loadsOfStore.get(operand, set())
+                           self.streamStores[self.append.streams[operand]] = (operand, address[0], sbe)
                      if self.uArchConfig.memRenamingWidths and (sbe.width not in self.uArchConfig.memRenamingWidths):
                         sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
@@ -460,13 +468,22 @@ class Renamer:
                      if self.canonicalAddr and key is not None:
                         sbe, overlapOffset, canonicalOnly = self.findCanonicalStore(uop, sbe, overlapOffset)
                         uop.storeBufferEntry = sbe
+                     isAppend = False
+                     if (sbe is None) and (key is not None) and (id(uop.prop.memAddr) in self.appendLoads):
+                        # MicroArchConfig.storeForwardAppend
+                        store = self.streamStores.get(self.append.streams[id(uop.prop.memAddr)])
+                        if store and (store[0] in self.append.stores) and (store[1] != self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)[0]):
+                           sbe, isAppend, overlapOffset = store[2], True, 1 # the distance is unknown, but not 0: a load as wide as the store reaches past it
+                           uop.storeBufferEntry = sbe
                      if (sbe is not None) and sbe.width and (memWidth(uop.prop.instr.instrStr) or 0) > sbe.width - 8 * overlapOffset:
                         uop.forwardFails = True
                      if uop.forwardFails and self.uArchConfig.storeForwardFailInterval:
                         uop.failSerial = self.failSerial
                      if (sbe is not None) and self.uArchConfig.memRenamingWidths:
                         uop.memRenamingBlocked = (not sbe.renamable) or ((memWidth(uop.prop.instr.instrStr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
-                     if (sbe is not None) and uop.prop.instr.memRenaming and (canonicalOnly or self.uArchConfig.memRenamingRulesForAll):
+                     if isAppend:
+                        uop.memRenamingBlocked = True
+                     elif (sbe is not None) and uop.prop.instr.memRenaming and (canonicalOnly or self.uArchConfig.memRenamingRulesForAll):
                         storeProp = sbe.uops[0].prop
                         if ((canonicalOnly and not self.uArchConfig.canonicalMatchRenamed)
                               or not mayBeMemRenamed(self.uArchConfig, uop.prop.instr, uop.prop.memAddr, storeProp.memAddr,
@@ -595,7 +612,7 @@ class FrontEnd:
    def __init__(self, instructions: List[Instr], reorderBuffer, scheduler, uArchConfig: MicroArchConfig,
                 unroll, alignmentOffset, initPolicy, perfEvents, simpleFrontEnd=False):
       self.IDQ = deque()
-      self.renamer = Renamer(self.IDQ, reorderBuffer, uArchConfig, initPolicy)
+      self.renamer = Renamer(self.IDQ, reorderBuffer, uArchConfig, initPolicy, instructions)
       self.reorderBuffer = reorderBuffer
       self.scheduler = scheduler
       self.uArchConfig = uArchConfig
