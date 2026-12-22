@@ -1645,7 +1645,8 @@ class ReorderBuffer:
       if (last is None) or (clock > last.written):
          store.written = clock
          mayPair = not self.uArchConfig.firstStoreWrittenAlone
-      elif mayPair and (not areInDifferentLines(last.abstractAddress, store.abstractAddress, self.uArchConfig)):
+      elif (mayPair and (last.abstractAddress is not None) and (store.abstractAddress is not None) # (SFENCE, ENTER and OUT have a store uop without an address)
+            and (not areInDifferentLines(last.abstractAddress, store.abstractAddress, self.uArchConfig))):
          store.written = last.written
          mayPair = False
       else:
