@@ -320,14 +320,12 @@ class AppendRule:
      start of an earlier one, and a loaded value goes into it. The stream of an operand is the set of the
      registers at the start of the iteration on which its address depends in this way.
    - A stream has no appending stores if a value loaded from it goes through registers into the address of a load from it (records with lengths).
-   - A load and the next store to the same address are a pair if the stream contains a position, they are in the same stream, the store is wider, the
+   - A load and a later store of the iteration are a possible pair if the stream contains a position, they are in the same stream, the store is wider, the
      loaded value goes through registers into the stored value in the same iteration, and the address does not move in steps of at least the width of the store (scale of the
-     index, with a base that is not a position).
-   - If the loop writes something else at the position of such a store (same terms, other offset, not a store of a pair), no load reads from it."""
-   def __init__(self, instructions, loadValueNumbering):
+     index, with a base that is not a position). The simulator (Renamer.recordAppendStore) follows whether they have the same address."""
+   def __init__(self, instructions):
       self.streams = {} # of loads and stores
-      self.loadsOfStore = {} # store -> loads of its pairs
-      self.stores = set() # stores of pairs from which loads may read
+      self.loadsOfStore = {} # store -> loads of its possible pairs
       if not any(instr.inputMemOperands for instr in instructions):
          return
       def names(ops):
@@ -385,28 +383,16 @@ class AppendRule:
             if any(self.streams[b] == self.streams[a] for b in fromLoads):
                records.add(self.streams[a])
 
-      canonical = CanonicalAddresses('diff', loadValueNumbering)
-      lastLoads = {} # address -> loads from it since the last store to it
-      storeAddresses = set() # (store, terms, offset)
-      for _ in range(3):
-         for instr in instructions:
-            for memOp in instr.inputMemOperands:
-               lastLoads.setdefault(canonical.getAddress(memOp.memAddr, instr, False), {})[id(memOp.memAddr)] = instr
-            for memOp in instr.outputMemOperands:
-               a, m = id(memOp.memAddr), memOp.memAddr
-               address = canonical.getAddress(m, instr, True)
-               canonical.recordStore(address, instr)
-               storeAddresses.add((a,) + address)
-               width = (accessWidth(instr) or 0) // 8
-               movesByWidth = m.get('index') and ((m.get('scale') or 1) >= width) and not (m.get('base') and isPosition(startRegs[a][0]))
-               for b, load in lastLoads.pop(address, {}).items():
-                  if ((self.streams[a] == self.streams[b]) and (self.streams[a] not in records) and isPosition(self.streams[a])
-                        and ((accessWidth(load) or 0) // 8 < width) and (b in merged[a]) and not movesByWidth):
-                     self.loadsOfStore.setdefault(a, set()).add(b)
-            canonical.finishInstr(instr)
-      self.stores = set(a for a in self.loadsOfStore
-                        if not any((b not in self.loadsOfStore) and (terms2 == terms) and (offset2 != offset)
-                                   for a2, terms, offset in storeAddresses if a2 == a for b, terms2, offset2 in storeAddresses))
+      for instr in instructions:
+         for memOp in instr.outputMemOperands:
+            a, m = id(memOp.memAddr), memOp.memAddr
+            width = (accessWidth(instr) or 0) // 8
+            movesByWidth = m.get('index') and ((m.get('scale') or 1) >= width) and not (m.get('base') and isPosition(startRegs[a][0]))
+            if (self.streams[a] in records) or (not isPosition(self.streams[a])) or movesByWidth:
+               continue
+            pairs = set(b for b, load in loads if (self.streams[a] == self.streams[b]) and ((accessWidth(load) or 0) // 8 < width) and (b in merged[a]))
+            if pairs:
+               self.loadsOfStore[a] = pairs
 
 
 def storeCommitCycles(instructions, rule):

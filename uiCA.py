@@ -380,9 +380,10 @@ class Renamer:
       self.canonicalAddr = CanonicalAddresses(initPolicy, uArchConfig.loadValueNumbering) if uArchConfig.canonicalAddresses else None
       self.canonicalStores = {} # terms of the address -> {offset: most recent store there}
       # MicroArchConfig.storeForwardAppend
-      self.append = AppendRule(instructions, uArchConfig.loadValueNumbering) if (uArchConfig.storeForwardAppend and self.canonicalAddr) else None
-      self.appendLoads = set() # loads of pairs whose store has been renamed
-      self.streamStores = {} # stream -> (operand, terms, entry) of its last store
+      self.append = AppendRule(instructions) if (uArchConfig.storeForwardAppend and self.canonicalAddr) else None
+      self.appendAddresses = {} # load -> its latest address; removed when a store of a pair writes there
+      self.appendLoads = set() # loads with which a store has completed a pair
+      self.streamStores = {} # stream -> (whether it counts as completing a pair, address, entry) of its last store
       self.latestStores = {} # properties of a store-address uop -> its latest store (MicroArchConfig.memRenamingLatestStore)
 
       self.renameDict = {}
@@ -581,9 +582,7 @@ class Renamer:
                         stores[address[1]] = sbe
                         self.canonicalAddr.recordStore(address, uop.prop.instr)
                         if self.append and self.append.loadsOfStore:
-                           operand = id(uop.prop.memAddr)
-                           self.appendLoads |= self.append.loadsOfStore.get(operand, set())
-                           self.streamStores[self.append.streams[operand]] = (operand, address[0], sbe)
+                           self.recordAppendStore(id(uop.prop.memAddr), address, sbe)
                      if self.uArchConfig.memRenamingWidths and ((sbe.width not in self.uArchConfig.memRenamingWidths) or uop.prop.instr.instrStr.startswith('CALL')):
                         sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
@@ -620,10 +619,12 @@ class Renamer:
                         sbe, overlapOffset, canonicalOnly = self.findCanonicalStore(uop, sbe, overlapOffset)
                         uop.storeBufferEntry = sbe
                      isAppend = False
+                     if self.append and self.append.loadsOfStore and (key is not None):
+                        self.appendAddresses[id(uop.prop.memAddr)] = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)
                      if (sbe is None) and (key is not None) and (id(uop.prop.memAddr) in self.appendLoads):
                         # MicroArchConfig.storeForwardAppend
                         store = self.streamStores.get(self.append.streams[id(uop.prop.memAddr)])
-                        if store and (store[0] in self.append.stores) and (store[1] != self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)[0]):
+                        if store and store[0] and (store[1][0] != self.appendAddresses[id(uop.prop.memAddr)][0]):
                            sbe, isAppend, overlapOffset = store[2], True, 1 # the distance is unknown, but not 0: a load as wide as the store reaches past it
                            uop.storeBufferEntry = sbe
                      if (sbe is not None) and sbe.width and (accessWidth(uop.prop.instr) or 0) > sbe.width - 8 * overlapOffset:
@@ -767,6 +768,18 @@ class Renamer:
          return op.flags
       else:
          return None
+
+   def recordAppendStore(self, operand, address, sbe):
+      # MicroArchConfig.storeForwardAppend. A store completes the possible pairs whose load read last from its address; any other store leaves these
+      # loads as they are. It does not count if the store before it in the stream does not count either and is at another offset of the same position.
+      loads = set(b for b in self.append.loadsOfStore.get(operand, ()) if self.appendAddresses.get(b) == address)
+      for b in loads:
+         del self.appendAddresses[b]
+      self.appendLoads |= loads
+      stream = self.append.streams[operand]
+      last = self.streamStores.get(stream)
+      completes = bool(loads) and not (last and (not last[0]) and (last[1][0] == address[0]) and (last[1][1] != address[1]))
+      self.streamStores[stream] = (completes, address, sbe)
 
    def findCanonicalStore(self, uop, sbe, overlapOffset):
       # MicroArchConfig.canonicalAddresses: the most recent store to the address of a load uop, however the two write it. sbe, overlapOffset:
