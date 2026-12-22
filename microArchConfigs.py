@@ -1082,6 +1082,7 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
+MicroArchConfigs['ZEN3'].idiomWritesFlags = True # see AMD_SAME_REG_NO_UOP_RE in convertXML.py
 # Failed store forwarding (perf, Ryzen 7 7735U, round 17): the load waits until the store has entered the write buffer. The 5 entries and the block of 32
 # bytes have little support, the other numbers are from probes ('mov rax, [rsp+8]; mov [rsp+8], eax', a load that is wider than the store: 18 cycles)
 MicroArchConfigs['ZEN3'].storeWriteBuffer = (32, 4, 5, 17, 7, 2, 7, 5)

@@ -379,6 +379,11 @@ AMD_GPR_TO_VEC_PORTS = {'MOVD': 'm', 'MOVQ': 'm', 'CVTSI2SS': 'mn', 'CVTSI2SD': 
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
+# perf, Ryzen 7 7735U (round 17): CMP (all widths) and SUB and XOR (32 and 64 bits) of a register with itself take a macro-op, but no ALU: two of them,
+# three LEA and dec/jnz 1.00 cycle, 1.50 with an ALU uop. SUB and XOR of 8 and 16 bits, TEST, AND and SBB need an ALU. See also
+# MicroArchConfig.idiomWritesFlags.
+AMD_SAME_REG_NO_UOP_RE = re.compile(r'^(CMP(_[0-9A-F]+)? \((R8l, R8l|R8h, R8h|R16, R16|R32, R32|R64, R64)\)|(SUB|XOR)(_[0-9A-F]+)? \((R32, R32|R64, R64)\))$')
+
 # perf, Ryzen 7 7735U (round 17): XCHG of two 32- or 64-bit registers is done at rename: two macro-ops, no uop; the registers swap their values (see
 # Renamer.cycle in uiCA.py)
 AMD_RENAMED_XCHG_RE = re.compile(r'^XCHG[^ ]* \((R32|R64|EAX|RAX), (R32|R64|EAX|RAX)\)$')
@@ -830,6 +835,9 @@ def main():
                perfData['lat'] = latData
             if latDataSameReg:
                perfData['lat_SR'] = latDataSameReg
+
+            if isAMD and AMD_SAME_REG_NO_UOP_RE.match(instrString):
+               perfData.update({'uops_SR': 0, 'ports_SR': {}, 'lat_SR': {k: 0 for k in latData}})
 
             perfData = applyInstrCorrections(archNode.attrib['name'], instrString, perfData)
             if (archNode.attrib['name'] in RET_CORRECTIONS_ARCHS) and (iform in RET_CORRECTIONS):
