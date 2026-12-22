@@ -570,6 +570,9 @@ class Renamer:
                      if self.uArchConfig.storeForwardOverlap and key is not None:
                         self.storeBufferByBase.setdefault(key[:3], {})[key[3] or 0] = sbe
                      sbe.width = memWidth(uop.prop.instr.instrStr)
+                     if self.uArchConfig.storeForwardFailCommit:
+                        if uop.prop.instr.instrStr.startswith('CALL'): sbe.width = 64
+                        elif uop.prop.instr.implicitRSPChange == -2: sbe.width = 16
                      self.absValGen.recordStore(key, uop.prop.instr)
                      if self.canonicalAddr and key is not None:
                         address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
