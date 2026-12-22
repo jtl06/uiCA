@@ -1438,6 +1438,8 @@ class Scheduler:
       # the limit may be a fraction of a cycle; for integers, this is the same as checking for '> 0'
       if uop.prop.isFirstUopOfInstr and self.blockedResources.get(uop.prop.instr.TPKey, 0) >= 1:
          return False
+      if uop.prop.isFirstUopOfInstr and uop.prop.instr.storeCommitCycles and self.blockedResources.get('storeCommit', 0) >= 1:
+         return False
 
       readyForDispatchCycle = self.getReadyForDispatchCycle(clock, uop)
       if readyForDispatchCycle is None:
@@ -1448,6 +1450,9 @@ class Scheduler:
 
       if uop.prop.isFirstUopOfInstr and (uop.prop.instr.TP is not None):
          self.blockedResources[uop.prop.instr.TPKey] = self.blockedResources.get(uop.prop.instr.TPKey, 0) + uop.prop.instr.TP
+      if uop.prop.isFirstUopOfInstr and uop.prop.instr.storeCommitCycles:
+         # unlike TP, this does not delay the retirement of the instruction (stores leave the store queue after they retire)
+         self.blockedResources['storeCommit'] = self.blockedResources.get('storeCommit', 0) + uop.prop.instr.storeCommitCycles
 
       if uop.prop.isLoadUop:
          self.loadUopsSinceLastLoadFence.append(uop)

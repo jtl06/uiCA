@@ -35,6 +35,7 @@ def fusibleMemForm(prevInstr, branch, uArchConfig):
 class Instr:
    opCacheFields = 0 # number of immediate and displacement fields (see MicroArchConfig.opCacheEntryFields)
    endAddress = 0 # address of the next instruction, relative to an arbitrary origin
+   storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
@@ -610,6 +611,12 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                del instr.portData[pc]
                newPc = ''.join(p for p in uArchConfig.storeDataPorts if p not in uArchConfig.storeLineRestrictedPorts and p not in uArchConfig.vectorStoreDataPorts)
                instr.portData[newPc] = instr.portData.get(newPc, 0) + n
+
+   if uArchConfig.storeCommitRule:
+      from utils import storeCommitCycles
+      stores = [instr for instr in instructions if instr.outputMemOperands]
+      if stores:
+         stores[0].storeCommitCycles = storeCommitCycles(instructions, uArchConfig.storeCommitRule)
 
    if uArchConfig.splitLoadCycles:
       if regBefore is None:
