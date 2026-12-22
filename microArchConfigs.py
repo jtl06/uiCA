@@ -769,6 +769,11 @@ MicroArchConfigs['ICX'].regLatencyOverrides = (('SHA1RNDS4 (XMM, XMM, I8)', 6),)
 # 7 (1.5), 9 and 10 (2) and 13 to 15 (3). RKL's numbers of unrolled copies give 1.33 cycles for 6 uops (measured 1.20), 2.33 for 11 (2.20),
 # 3.50 for 16 (3.20) and 4.00 for 18 (3.60). Five copies have no rounding loss; the other lengths keep RKL's number.
 MicroArchConfigs['ICX'].LSDUnrolling = {**MicroArchConfigs['ICX'].LSDUnrolling, **{n: 5 for n in [6, 8, 11, 12] + list(range(16, 71))}}
+# Round 17 (perf, Xeon Gold 6314U, about 430 loops, then 150 random loops generated after the rule was fixed): eight reads of general-purpose
+# registers per cycle. Copy loops with two loads and two stores per cycle and indexed addresses take 1.76 to 1.99 cycles (predicted 1.20);
+# with a zero-idiom index, or with the base only, 1.20. New random loops within 10 %: 58 -> 76 %; limits of 7 and 9: 84 % and 59 % there, but
+# 6, 7, 9 and 10 are clearly worse on the 430.
+MicroArchConfigs['ICX'].gprReadPorts = 8
 MicroArchConfigs['ICX'].DSBSets = 64
 MicroArchConfigs['ICX'].DSBSetWays = 6
 MicroArchConfigs['ICX'].DSBSetRetain = 4
@@ -940,6 +945,9 @@ MicroArchConfigs['ADL-E'].memRenamingAddressForms = 'noIndexedRMW'
 # r8 followed by 'popcnt r8, r14' take 1.4-1.5 cycles per iteration on a P-core and 1.8-1.9 on an E-core; 5.0 if it waited for r8, as BSF does)
 MicroArchConfigs['ADL-P'].zeroLatencyDestNotRead = True
 MicroArchConfigs['ADL-E'].zeroLatencyDestNotRead = True
+# also on ICX (perf, Xeon Gold 6314U, round 17; the instruction followed by 4 vmulps or 4 imul on its result, back to its own destination), and
+# VBLENDMPS and VPBLENDMD/Q with a mask: 2.0 to 3.5 cycles per iteration, predicted 7 to 17. VCVTPD2PS ymm{k1}, [mem] does depend on it (20.1).
+MicroArchConfigs['ICX'].zeroLatencyDestNotRead = True
 # Three independent popcnt and eight lea per iteration run at 3.00 cycles, port 1 executes only the popcnt. Without a limit, one lea on port 1
 # starves until it blocks the reorder buffer (predicted: 3.67). The probes are reproduced by every limit from 2 to 32 cycles.
 MicroArchConfigs['ADL-P'].wbMaxOvertakes = 16
