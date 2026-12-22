@@ -311,6 +311,12 @@ class MicroArchConfig:
       self.wbFlags = False
       # with wbGprOnly: of two general-purpose register results (MUL, MULX), the first one counts
       self.wbFirstResult = False
+      # Delays between the vector units: a table of rows (the reading uop, see vecReaderRow in uiCA.py) and columns (what made the value: memory or
+      # nothing in the loop, other, integer, multiply-add unit, AES, zero idiom; see vecValueClass). The largest entry over a uop's vector register
+      # operands and the old value of its destination register is added to its last operand
+      self.vecBypassCosts = ()
+      # with vecBypassCosts: instructions (first word, without a leading V) for which an operand that the loop never writes counts as a zero idiom
+      self.zeroLiveInOperands = ()
 
    @property
    def rmwForwardDelay(self):
@@ -1036,3 +1042,12 @@ MicroArchConfigs['ICX'].wbConflictPorts = '01'
 MicroArchConfigs['ICX'].wbGprOnly = True
 MicroArchConfigs['ICX'].wbFlags = True
 MicroArchConfigs['ICX'].wbFirstResult = True
+# Delays between the vector units (perf, Xeon Gold 6314U, round 17: about 2,100 loops that differ in one instruction, then 350 random loops measured
+# after the rule was fixed: within 5 % 136 -> 306). Rows: integer, logic and shuffle uops on port 5, tests, moves to general-purpose registers; the same
+# on port 0 or 1 if they may use port 0; shuffles on port 1; FP add, multiply, FMA; other FP; integer multiplies; AES rounds. It replaces aesBypassDelay.
+MicroArchConfigs['ICX'].vecBypassCosts = ((0, 0, 0, 1, 2, 3), (0, 0, 0, 2, 2, 3), (0, 0, 0, 1, 2, 0), (0, 0, 1, 1, 2, 1), (0, 0, 1, 1, 2, 2),
+                                          (0, 0, 0, 1, 1, 0), (1, 1, 1, 3, 1, 4))
+MicroArchConfigs['ICX'].aesBypassDelay = 0
+# An assumption about programs, not about the CPU: these instructions widen or sum bytes with a register that was zeroed before the loop (all of the
+# 243 such operands in the programs of the development loops but one)
+MicroArchConfigs['ICX'].zeroLiveInOperands = ('PUNPCKLBW', 'PUNPCKHBW', 'PUNPCKLWD', 'PUNPCKHWD', 'PUNPCKLDQ', 'PUNPCKHDQ', 'PSADBW')

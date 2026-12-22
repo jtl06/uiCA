@@ -81,12 +81,64 @@ def vectorDomain(instrStr):
    if m.endswith(('PS', 'PD', 'SS', 'SD')) or m.startswith(('FMADD', 'FMSUB', 'FNMADD', 'FNMSUB')): return 'fp'
    return None
 
+# MicroArchConfig.vecBypassCosts: classes of vector instructions, by the first word of the uops.info string without a leading V and a suffix
+VEC_FP_ADD_MUL_RE = re.compile(r'(ADD|SUB|MUL|HADD|HSUB)\w*(PS|PD|SS|SD)$|FN?M(ADD|SUB)')
+VEC_FP_OTHER_RE = re.compile(r'(DIV|SQRT|MIN|MAX|CMP|ROUND|RNDSCALE|RCP|RSQRT|DP|GET|SCALEF|FIXUPIMM|RANGE|REDUCE)\w*(PS|PD|SS|SD)$|U?COMI|CVT|PLZCNT|PHMINPOS')
+VEC_INT_MUL_RE = re.compile(r'PMUL(?!TISHIFT)|PMADD|PDP')
+VEC_INT_RE = re.compile(r'(PADD|PSUB|PAND|POR|PXOR|PMIN|PMAX|PABS|PAVG|PSIGN|PSAD|PCLMUL|PHADD|PHSUB|PTERNLOG|PROL|PROR|PSHLD|PSHRD|MOVDQ|PCMPEQ|PCMPGT(?!Q))|PS(LL|RL|RA)(?!DQ)')
+VEC_AES_RE = re.compile(r'AES(ENC|DEC)|GF2P8')
+
+@lru_cache(maxsize=None)
+def vecInstrName(instrStr):
+   # None: no vector register operand
+   if not isVecOp(instrStr): return None
+   name = instrStr.split(' ')[0].split('_')[0]
+   return name[1:] if name.startswith('V') else name
+
+@lru_cache(maxsize=None)
+def vecInstrClass(instrStr):
+   name = vecInstrName(instrStr)
+   if name is None: return None
+   for cls, regEx in (('fpAddMul', VEC_FP_ADD_MUL_RE), ('fpOther', VEC_FP_OTHER_RE), ('intMul', VEC_INT_MUL_RE), ('aes', VEC_AES_RE), ('int', VEC_INT_RE)):
+      if regEx.match(name): return cls
+   return 'int' if (name == 'MOVQ' and ('R64' not in instrStr)) else 'other'
+
+def vecValueClass(renOp):
+   # column of MicroArchConfig.vecBypassCosts
+   uop = renOp.uop
+   cls = vecInstrClass(uop.prop.instr.instrStr) if (uop is not None) else None
+   if (cls is None) or uop.prop.isLoadUop:
+      return 0 # memory, not written in the loop, or integer code
+   if not uop.prop.instr.uops:
+      return 5 # zero idiom
+   if cls == 'aes':
+      return 4
+   mayUsePort0 = '0' in uop.prop.possiblePorts
+   if cls in ('fpAddMul', 'fpOther', 'intMul'):
+      return 3 if mayUsePort0 else 1
+   return 2 if ((cls == 'int') or (mayUsePort0 and (uop.actualPort in ('0', '1')))) else 1
+
+def vecReaderRow(uop):
+   # row of MicroArchConfig.vecBypassCosts
+   instr = uop.prop.instr
+   cls = vecInstrClass(instr.instrStr)
+   mayUsePort0 = '0' in uop.prop.possiblePorts
+   if cls == 'aes':
+      return 6
+   if (cls in ('fpAddMul', 'fpOther', 'intMul')) and mayUsePort0:
+      return {'fpAddMul': 3, 'fpOther': 4, 'intMul': 5}[cls]
+   if mayUsePort0:
+      # row 0 also for tests and moves to general-purpose, mask registers or memory, i.e., if the first operand is no vector register
+      m, _, ops = instr.instrStr.partition(' (')
+      return 1 if ((uop.actualPort in ('0', '1')) and ops.startswith(('X', 'Y', 'Z')) and ('TEST' not in m)) else 0
+   return 2 if (uop.actualPort == '1') else 0
+
 # The classes for uops and instruction instances use __slots__: there are many of them (all are kept until the end of the simulation),
 # and objects without a __dict__ are smaller and have faster attribute access.
 class Uop:
    __slots__ = ('idx', 'prop', 'instrI', 'fusedUop', 'actualPort', 'eliminated', 'renamedInputOperands', 'renamedOutputOperands', 'storeBufferEntry',
                 'memRenamingBlocked', 'foldedInputs', 'forwardFails', 'latReducedDueToFastPtrChasing', 'readyForDispatch', 'dispatched', 'executed',
-                'failSerial')
+                'failSerial', 'oldDests')
    idx_iter = count()
 
    def __init__(self, prop, instrI):
@@ -104,6 +156,7 @@ class Uop:
       self.forwardFails = False # the load is wider than the store it reads from
       self.failSerial = None # MicroArchConfig.storeForwardFailInterval: [ready cycle of the previous failing load, interval]
       self.latReducedDueToFastPtrChasing = False
+      self.oldDests = () # renamed operands with the old values of the vector registers that the uop writes (MicroArchConfig.vecBypassCosts)
       self.readyForDispatch = None
       self.dispatched = None
       self.executed = None
@@ -229,6 +282,8 @@ AES_RE = re.compile(r'^V?AES(ENC|DEC)(LAST)?[ _]') # see MicroArchConfig.aesBypa
 
 def isAES(instrStr):
    return AES_RE.match(instrStr) is not None
+
+BLENDV_RE = re.compile(r'^V(BLENDVP[SD]|PBLENDVB)[ _]') # see MicroArchConfig.vecBypassCosts
 
 def isVecOp(instrStr):
    return ('XMM' in instrStr) or ('YMM' in instrStr) or ('ZMM' in instrStr)
@@ -522,6 +577,8 @@ class Renamer:
                   for outOp, isPseudo, key, isReg in outKeys:
                      renOp = RenamedOperand(outOp, uop)
                      uop.renamedOutputOperands.append(renOp)
+                     if self.uArchConfig.vecBypassCosts and isReg and (key in renameDict) and ('MM' in key):
+                        uop.oldDests += (renameDict[key].renamedOp,)
                      if isPseudo:
                         self.curInstrPseudoOpDict[outOp] = renOp
                      else:
@@ -1901,6 +1958,15 @@ class Scheduler:
    def getReadyForDispatchCycle(self, clock, uop):
       opReadyCycle = -1
       fastAddInput = False # MicroArchConfig.fastAddDelaysAllInputs
+      # MicroArchConfig.vecBypassCosts: the largest cost of a value, and the last operand from memory
+      vecCosts = None
+      vecCost = 0
+      memReadyCycle = -1
+      if self.uArchConfig.vecBypassCosts and isVecOp(uop.prop.instr.instrStr) and not (uop.prop.isLoadUop or uop.prop.isStoreAddressUop
+                                                                                        or uop.prop.isStoreDataUop):
+         vecCosts = self.uArchConfig.vecBypassCosts[vecReaderRow(uop)]
+         if BLENDV_RE.match(uop.prop.instr.instrStr) is None:
+            vecCost = max([vecCosts[vecValueClass(o)] for o in uop.oldDests if vecValueClass(o)], default=0)
       for inpIdx, renInpOp in enumerate(uop.renamedInputOperands):
          r = renInpOp.getReadyCycle()
          if r is None:
@@ -1941,8 +2007,22 @@ class Scheduler:
                fastAddInput = True
             else:
                r += self.uArchConfig.fastAddBypassDelay
+         if vecCosts:
+            inp = uop.prop.inputOperands[inpIdx]
+            cls = vecValueClass(renInpOp)
+            if (renInpOp.uop is None) and (vecInstrName(uop.prop.instr.instrStr) in self.uArchConfig.zeroLiveInOperands):
+               cls = 5
+            if cls == 0:
+               memReadyCycle = max(memReadyCycle, r)
+               continue
+            if isinstance(inp, RegOperand) and ('MM' in inp.reg):
+               vecCost = max(vecCost, vecCosts[cls])
+               if cls in (3, 4): # the latency in the data contains one cycle to another unit
+                  r -= 1
          if r > opReadyCycle:
             opReadyCycle = r
+      if vecCosts:
+         opReadyCycle = max(opReadyCycle + vecCost, memReadyCycle + vecCosts[0])
       if fastAddInput:
          opReadyCycle += self.uArchConfig.fastAddBypassDelay
 
