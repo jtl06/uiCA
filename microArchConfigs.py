@@ -330,6 +330,9 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # an instruction without a uop that writes flags (XOR and SUB of a register with itself, CLC) gives them at once; not one that the renamer computes
+      # from another value (foldedFlagDelay). False: a reader depends on the instruction that wrote flags before
+      self.idiomWritesFlags = False
       # a value that the renamer computed (renameImmediateFolding) and a MOV or PUSH stored reaches only a 64-bit MOV, MOVBE or POP at rename
       self.memRenamingFoldedOnlyMov = False
       # other instructions with foldedShiftDelay: beginnings of the uops.info string without a leading V. They do not hold their port (foldedShiftPortCycles)
@@ -1194,5 +1197,7 @@ MicroArchConfigs['ADL-P'].foldedStoreDataDelay = 1
 MicroArchConfigs['ADL-P'].foldedFlagDelay = 1
 MicroArchConfigs['ADL-P'].foldedDelayInstrs = ('BSWAP', 'BT', 'BZHI', 'BEXTR', 'CQO', 'MOVBE', 'MOVD', 'MOVQ', 'PINSR', 'CVTSI2S')
 MicroArchConfigs['ADL-P'].memRenamingFoldedOnlyMov = True
+# (perf, Core i7-12650H P-core, round 17: 57 of 58 loops within 5 %, 21 before)
+MicroArchConfigs['ADL-P'].idiomWritesFlags = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13

@@ -740,6 +740,9 @@ class Renamer:
                               self.curInstrRndRenameDict[flagOp.flags] = RenameDictEntry(DelayedOperand(flagOp, entry.renamedOp, self.uArchConfig.foldedFlagDelay), False)
                         continue
                      self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(RenamedOperand(uop=uop, ready=-1), False)
+                  if self.uArchConfig.idiomWritesFlags and (uop.prop.instr.foldedInputReg is None):
+                     for op in uop.prop.instr.outputFlagOperands:
+                        self.curInstrRndRenameDict[op.flags] = RenameDictEntry(RenamedOperand(uop=uop, ready=-1), False)
 
             if uop.prop.isLastUopOfInstr or uop.prop.isRegMergeUop or isinstance(uop, StackSyncUop):
                for key in self.curInstrRndRenameDict:
