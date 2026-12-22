@@ -324,7 +324,8 @@ class MicroArchConfig:
       self.foldedNarrowMoveExecutes = False
       # a macro-fused CMP or TEST with memory and an index register is not unlaminated
       self.fusedCompareNotUnlaminated = False
-      # 'mov r64, imm32' with -limit <= imm < limit is handled by the renamer (0: off)
+      # 'mov r64, imm32' and, with renameImmediateFolding, 'add r64, imm32' and 'sub r64, imm32' with -limit <= imm < limit are handled by the renamer,
+      # 'lea r64, [base+disp32]' with a displacement outside of these limits is executed (0: off)
       self.renamerImmediateLimit = 0
       # A cache line has 16 banks of 4 bytes (address bits 2 to 5), and at most two loads per cycle read the same bank (of any line). Replaces the test
       # of loadLineSlots, modeled statically in the same way (see bankLimitedLoads in instructions.py): if a bank limits the loop, the loads that always

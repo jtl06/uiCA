@@ -454,6 +454,18 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   and (getRegSize(instrOutputRegOperands[0][1]) == 64) and (-uArchConfig.renamerImmediateLimit <= immediate < uArchConfig.renamerImmediateLimit)):
                uops = 0
                portData = {}
+            if (uArchConfig.renamerImmediateLimit and (instrD['iform'] in ('ADD_GPRv_IMMz', 'ADD_OrAX_IMMz', 'SUB_GPRv_IMMz', 'SUB_OrAX_IMMz'))
+                  and (getRegSize(instrOutputRegOperands[0][1]) == 64) and (-uArchConfig.renamerImmediateLimit <= immediate < uArchConfig.renamerImmediateLimit)):
+               # as with an 8-bit immediate
+               uops = 0
+               portData = {}
+               latData = {k: (0 if (k == (instrInputRegOperands[0][0], instrOutputRegOperands[0][0])) else l) for k, l in latData.items()}
+            if (uArchConfig.renamerImmediateLimit and (instrData['string'] == 'LEA_B_D32 (R64)')
+                  and not any(-uArchConfig.renamerImmediateLimit <= (m.get('disp') or 0) < uArchConfig.renamerImmediateLimit for m in instrD['memOperands'].values())):
+               from instrData.uArchInfo import ALUPorts
+               uops = 1
+               portData = {''.join(ALUPorts[uArchConfig.name]): 1}
+               latData = {k: 1 for k in latData}
             if (uArchConfig.experimental and isRegMove and sameReg and uArchConfig.sameRegMoveEliminated
                   and instrD['iform'].split('_')[0] == 'MOV'):
                # e.g., 'mov eax, eax' on Zen 3
