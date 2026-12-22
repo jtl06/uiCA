@@ -264,6 +264,18 @@ def applyADLPCorrections(instrString, perfData):
             pd[k] = {ops: (v + 5 if v >= 13 else v) for ops, v in pd[k].items()}
    return pd
 
+# ICX (perf, Xeon Gold 6314U, round 17): a gather with 4, 8 or 16 loads keeps the load ports busy for two more uops. Its latency from the address is
+# shorter by half the number of loads, or, with a mask register, by the latency of its destination.
+def applyICXGatherPorts(instrString, perfData):
+   n = perfData.get('ports', {}).get('23')
+   if (n not in (4, 8, 16)) or ('TP_MS' not in perfData) or not re.match(r'VP?GATHER', instrString):
+      return perfData
+   pd = dict(perfData)
+   pd['ports'] = {p: (u + 2 if p == '23' else u) for p, u in pd['ports'].items()}
+   less = pd['lat'][('REG0', 'REG0')] if (', K, ' in instrString) else n // 2
+   pd['lat'] = {k: (l - less if (len(k) == 3 and k[1] == 'REG0' and k[2] in ('addr', 'addrI')) else l) for k, l in pd['lat'].items()}
+   return pd
+
 def applyInstrCorrections(arch, instrString, perfData):
    c = INSTR_CORRECTIONS.get(arch, {}).get(instrString)
    if not c:
@@ -840,6 +852,8 @@ def main():
                   perfDataForArch[name].append(pd)
                pd0 = perfDataForArch[name][d['perfData']]
                pd = applyZmmPort5(name, d['string'], pd0)
+               if name == 'ICX':
+                  pd = applyICXGatherPorts(d['string'], pd)
                if pd is not pd0:
                   d['perfData'] = len(perfDataForArch[name])
                   perfDataForArch[name].append(pd)
