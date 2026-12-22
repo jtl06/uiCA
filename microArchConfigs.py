@@ -415,6 +415,9 @@ class MicroArchConfig:
       # if True: the second uop of a MUL, MULX or one-operand IMUL of 64 bits computes the high half (from the inputs of the first one, which writes only
       # the low half)
       self.mulHighSecondUop = False
+      # if True: one more cycle after the uop cache if it was read in an odd number of cycles since the last microcoded instruction, in one of them past the
+      # branch that closes the loop, and in the last one for more than one uop
+      self.microcodeAfterOddCycles = False
 
    @property
    def rmwForwardDelay(self):
@@ -1257,3 +1260,9 @@ MicroArchConfigs['ICX'].adcMemLateCarry = True
 
 # The uop of a 64-bit MUL or MULX on port 5 writes the high half
 MicroArchConfigs['ICX'].mulHighSecondUop = True
+
+# Microcode: cycles in which the front end delivers nothing before some SHA and AES instructions (measured, cause not known), and one that depends on the
+# pairs of cycles in which the uop cache is read (73 of 76 fresh probes within 5 %, 55 without this)
+MicroArchConfigs['ICX'].microcodeExtraCycles = (('SHA256MSG1 (XMM, XMM', 2, 1), ('SHA256MSG1 (XMM, M128', 3, 2), ('SHA256MSG2 (XMM, M128', 2, 2),
+                                                ('SHA1MSG2 (XMM, M128', 2, 1), ('AESKEYGENASSIST', 7, 6), ('VAESKEYGENASSIST', 7, 6))
+MicroArchConfigs['ICX'].microcodeAfterOddCycles = True

@@ -1146,6 +1146,8 @@ class FrontEnd:
          elif self.uopSource == 'DSB':
             newInstrIUops = self.DSB.cycle()
             newUops = [u for _, u in newInstrIUops if u is not None]
+            if not self.DSB.lastEntry.MSUops:
+               self.MS.countDSBRead(len(newUops), self.DSB.readPastLoopBranch)
             # the check uses the last entry read from the DSB in this cycle (not the last uop: an entry can have no uop of its own, e.g.
             # a microcoded instruction, whose uops come from the MS, or an instruction without uops)
             entry = self.DSB.lastEntry
@@ -1299,11 +1301,13 @@ class DSB:
       self.DSBBlockQueue = deque()
       self.uArchConfig = uArchConfig
       self.lastEntry = None # the last entry read in the current cycle
+      self.readPastLoopBranch = False # whether the current cycle continued after the branch that closes the loop
       self.delayInPrevCycle = False
 
    def cycle(self):
       retList = []
       self.lastEntry = None
+      self.readPastLoopBranch = False
       DSBBlock = self.DSBBlockQueue[0]
       newDSBBlockStarted = (DSBBlock[0].slot == 0)
       secondDSBBlockLoaded = False
@@ -1329,6 +1333,11 @@ class DSB:
 
          if entry.requiresExtraEntry and (remainingSlots < 2):
             return retList
+
+         if (self.lastEntry is not None) and (self.lastEntry.instrI is not entry.instrI):
+            prevInstr = self.lastEntry.instrI.instr
+            if prevInstr.isLastDecodedInstr() and (prevInstr.isBranchInstr or prevInstr.macroFusedWithNextInstr):
+               self.readPastLoopBranch = True
 
          if entry.uop:
             retList.append((entry.instrI, entry.uop))
@@ -1375,6 +1384,12 @@ class MicrocodeSequencer:
       self.stalled = 0
       self.postStall = 0
       self.hasDelivered = False
+      self.lastInstrI = None # the last microcoded instruction
+      # MicroArchConfig.microcodeAfterOddCycles: cycles since then in which the DSB was read, whether one of them continued after the loop branch, and
+      # number of uops in the last one
+      self.nDSBReads = 0
+      self.readPastLoopBranch = False
+      self.nUopsInLastRead = 0
 
    def cycle(self):
       uops = []
@@ -1398,9 +1413,29 @@ class MicrocodeSequencer:
       elif prevUopSource == 'DSB':
          self.stalled = self.uArchConfig.DSB_MS_Stall
          self.postStall = 0
-      for prefix, afterDSB, afterMITE in self.uArchConfig.microcodeExtraCycles:
-         if uops[0].getUnfusedUops()[0].prop.instr.instrStr.startswith(prefix):
-            self.stalled += afterMITE if (prevUopSource == 'MITE') else afterDSB
+      self.stalled += self.getExtraCycles(uops[0].getUnfusedUops()[0].instrI, prevUopSource)
+
+   def getExtraCycles(self, instrI, prevUopSource):
+      # MicroArchConfig.microcodeExtraCycles, microcodeAfterOddCycles
+      last = self.lastInstrI
+      n = 0
+      if not ((last is not None) and (last.address + len(last.instr.opcode) // 2 == instrI.address)):
+         for prefix, afterDSB, afterMITE in self.uArchConfig.microcodeExtraCycles:
+            if instrI.instr.instrStr.startswith(prefix):
+               n = afterDSB if (prevUopSource == 'DSB') else afterMITE
+               break
+         if (self.uArchConfig.microcodeAfterOddCycles and (prevUopSource == 'DSB') and (last is not None) and (self.nDSBReads % 2 == 1)
+               and self.readPastLoopBranch and (self.nUopsInLastRead > 1)):
+            n += 1
+      self.lastInstrI = instrI
+      self.nDSBReads = 0
+      self.readPastLoopBranch = False
+      return n
+
+   def countDSBRead(self, nUops, pastLoopBranch):
+      self.nDSBReads += 1
+      self.readPastLoopBranch |= pastLoopBranch
+      self.nUopsInLastRead = nUops
 
    def isBusy(self):
       return (len(self.uopQueue) > 0) or self.stalled
