@@ -379,6 +379,10 @@ AMD_GPR_TO_VEC_PORTS = {'MOVD': 'm', 'MOVQ': 'm', 'CVTSI2SS': 'mn', 'CVTSI2SD': 
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
+# perf, Ryzen 7 7735U (round 17): XCHG of two 32- or 64-bit registers is done at rename: two macro-ops, no uop; the registers swap their values (see
+# Renamer.cycle in uiCA.py)
+AMD_RENAMED_XCHG_RE = re.compile(r'^XCHG[^ ]* \((R32|R64|EAX|RAX), (R32|R64|EAX|RAX)\)$')
+
 AMD_CROSS_DOMAIN_BOUND_CORRECTION = 2
 # perf, Ryzen 7 7735U (microbench mb/mc8.txt, SET=rmw2): ADC and SBB on 8- or 16-bit memory (not memory-renamed) form chains through
 # memory of 7.6 cycles per iteration ('adc word ptr [rsi+64], 3', 'sbb byte ptr ...'; uops.info: 5); in random loops (microbench dev13)
@@ -588,6 +592,8 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
    gprOut = any(('MM' not in (o.text or '')) and o.attrib.get('w') == '1' and o.attrib.get('suppressed', '0') != '1' for o in regOps)
    if vecIn and gprOut and not memW:
       portData[AMD_ALU] = portData.get(AMD_ALU, 0) + AMD_V2G_ALU_UOPS
+   if AMD_RENAMED_XCHG_RE.match(instrString):
+      portData = {}
    perfData = {'uops': sum(portData.values()), 'retSlots': macroOps, 'uopsMITE': macroOps, 'uopsMS': 0, 'ports': portData}
    if wideningMul and memR:
       perfData.update({'retSlots_I': 3, 'uopsMITE_I': 3, 'TP_I': 2.0})

@@ -473,6 +473,10 @@ BLENDV_RE = re.compile(r'^V(BLENDVP[SD]|PBLENDVB)[ _]') # see MicroArchConfig.ve
 def isVecOp(instrStr):
    return ('XMM' in instrStr) or ('YMM' in instrStr) or ('ZMM' in instrStr)
 
+def swapsRegisters(instr):
+   # XCHG of two registers without uops: done by the renamer
+   return (not instr.uops) and instr.instrStr.startswith('XCHG') and (len(instr.outputRegOperands) == 2)
+
 ROUND_RE = re.compile(r'^V?ROUND')
 BYPASS_CLASSES = ( # the first match decides; see MicroArchConfig.clusterBypassDelay
    (re.compile(r'V?(PMUL|PMADD)'), 'IMUL'),
@@ -865,6 +869,13 @@ class Renamer:
                         if self.uArchConfig.foldedFlagDelay is not None:
                            for flagOp in uop.prop.instr.outputFlagOperands:
                               self.curInstrRndRenameDict[flagOp.flags] = RenameDictEntry(DelayedOperand(flagOp, entry.renamedOp, self.uArchConfig.foldedFlagDelay), False)
+                        continue
+                     if swapsRegisters(uop.prop.instr):
+                        # XCHG on Zen 3: each register is ready when the other one was
+                        other = next((o.reg for o in uop.prop.instr.outputRegOperands if getCanonicalReg(o.reg) != getCanonicalReg(op.reg)), op.reg)
+                        entry = self.renameDict.setdefault(getCanonicalReg(other), RenameDictEntry(RenamedOperand(ready=-1), False))
+                        self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(entry.renamedOp, False)
+                        self.absValGen.setAbstractValueForCurInstr(getCanonicalReg(op.reg), uop.prop.instr)
                         continue
                      self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(RenamedOperand(uop=uop, ready=-1), False)
                   if self.uArchConfig.idiomWritesFlags and (uop.prop.instr.foldedInputReg is None):
