@@ -16,7 +16,7 @@ class MicroArchConfig:
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
-                complexAddressLoadDelay=0, sharedThroughputKeys=(),
+                complexAddressLoadDelay=0, sharedThroughputKeys=(), gprReadPorts=0,
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
                 vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False):
@@ -224,8 +224,15 @@ class MicroArchConfig:
       # ((key, (prefix of an instruction's uops.info string, ...)), ...): the instructions that match a prefix share one throughput limit
       # (Instr.TPKey): each blocks it for its own TP
       self.sharedThroughputKeys = sharedThroughputKeys
+      # if > 0: the uops dispatched in one cycle read at most this many general-purpose registers from the register file (Scheduler.dispatchUops
+      # and Scheduler.nGPRReads); the ports are served by kind: ALU, load, store data, store address; a port whose oldest ready uop does not fit
+      # stays idle in this cycle. With vecMemBudget (no CPU has both), the ports are served in the order of the budget, which depends on it, also
+      # when no uop waits for an account; the oldest ready uop of a port is counted, also if wbConflictPorts or the budget then dispatch a
+      # younger one or none
+      self.gprReadPorts = gprReadPorts
       # if True: a register operand that an instruction only writes (according to XED) is not an input if uops.info measured a latency of 0 from
-      # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers); if False, the instruction waits for the old value
+      # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers; the mask blends), unless the form merges under a mask
+      # (instructions.py); if False, the instruction waits for the old value
       self.zeroLatencyDestNotRead = zeroLatencyDestNotRead
       # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
       # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)

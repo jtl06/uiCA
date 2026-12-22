@@ -32,6 +32,11 @@ def fusibleMemForm(prevInstr, branch, uArchConfig):
    return (len(prevInstr.opcode) + len(branch.opcode)) // 2 <= 15
 
 
+# uops.info strings of forms that merge into a vector destination under a mask (they read the destination, whatever its latency in the data); the
+# mask blends (VBLENDMPS, VPBLENDMD etc.) take the masked elements from a source instead
+MERGE_MASKED_RE = re.compile(r'(?!VP?BLENDM)\S+ \([XYZ]MM, K, ')
+
+
 class Instr:
    opCacheFields = 0 # number of immediate and displacement fields (see MicroArchConfig.opCacheEntryFields)
    extraUops = None # 'mul', 'move': AMD instructions with uops that only occupy ports; see AMD_WIDENING_MUL_ALU_UOPS and AMD_V2G_ALU_UOPS in convertXML.py
@@ -373,6 +378,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                      and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
                   continue
                if (uArchConfig.zeroLatencyDestNotRead and ('R' not in instrD['rw'][inpN]) and outputOperandsDict
+                     and (not MERGE_MASKED_RE.match(instrData['string']))
                      and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
                   continue
                regOp = RegOperand(inpR)

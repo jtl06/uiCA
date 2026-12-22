@@ -1313,6 +1313,25 @@ class Scheduler:
       self.processPendingFences(clock)
       self.updateBlockedResources()
 
+   def nGPRReads(self, uop, clock):
+      # MicroArchConfig.gprReadPorts: the general-purpose registers that a uop reads from the register file if it is dispatched in this cycle; the
+      # same renamed operand counts once. Not read: a value from a zero idiom (except by a store-data uop), and, by a uop that is not a load,
+      # store-address or store-data uop, a value that becomes ready in this cycle (bypass).
+      prop = uop.prop
+      isALUUop = not (prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop)
+      seen = []
+      n = 0
+      for op, renOp in zip(prop.inputOperands, uop.renamedInputOperands):
+         if (not isinstance(op, RegOperand)) or (getCanonicalReg(op.reg) not in GPRegs) or any(renOp is s for s in seen):
+            continue
+         seen.append(renOp)
+         if renOp.uop is not None:
+            ready = renOp.getReadyCycle()
+            if (ready is not None) and (((ready < 0) and not prop.isStoreDataUop) or (isALUUop and (ready >= clock))):
+               continue
+         n += 1
+      return n
+
    def getBudgetCosts(self, prop):
       # MicroArchConfig.vecMemBudget
       costs = self.budgetCosts.get(prop)
@@ -1367,6 +1386,12 @@ class Scheduler:
          # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
          applicablePorts.sort(key=lambda p: (p in ('0', '1', '5'), self.readyQueue[p][0][0] if self.readyQueue[p] else 0))
 
+      gprReadsLeft = self.uArchConfig.gprReadPorts
+      if gprReadsLeft and not vecMemBudget:
+         # MicroArchConfig.gprReadPorts: ALU ports first, then load, store-data and store-address ports (with vecMemBudget: in its order)
+         cfg = self.uArchConfig
+         applicablePorts.sort(key=lambda p: 3 if p in cfg.storeAddrPorts else 2 if p in cfg.storeDataPorts else 1 if p in cfg.loadPorts else 0)
+
       uopsDispatched = []
       for port in applicablePorts:
          queue = self.readyQueue[port]
@@ -1377,6 +1402,11 @@ class Scheduler:
             continue
          if not queue:
             continue
+         if self.uArchConfig.gprReadPorts:
+            nReads = self.nGPRReads(queue[0][1], clock)
+            if nReads > gprReadsLeft:
+               continue
+            gprReadsLeft -= nReads
 
          if port in self.wbTaken:
             # MicroArchConfig.wbConflictPorts: the oldest ready uop whose result cycle is free on this port
