@@ -340,6 +340,10 @@ class MicroArchConfig:
       self.firstStoreWrittenAlone = False
       # with storeForwardFailCommit: if this many loads have already waited for the store, a further one needs 'repeat' more cycles (None: no limit)
       self.storeForwardFailLoads = None
+      # cycles between the multipliers and the units for integer and logic operations with a latency of 1 (bypassClass in uiCA.py), added once to the
+      # latest input: a uop on port 0 or 1 reads a result of a multiplier, or a multiplier reads an integer result or a logic result from port 0 or 1
+      # (ROUND: twice as many)
+      self.clusterBypassDelay = 0
       # In loops with a store, vector operations share a budget with loads and stores: (added per cycle, largest value, load uop, store-data uop, 128-bit
       # operation with a latency of 1, of 2 or 3, of 4 or more, largest debt (without effect), 256-bit operation with a latency of 2 or 3, of 4 or more).
       # Loads and stores take their weight but do not wait; an operation (getStoreBudgetCost in uiCA.py) is only dispatched while the account is above 0
@@ -1116,5 +1120,8 @@ MicroArchConfigs['ADL-P'].unlaminatedPerCycle = 2
 # 128-bit operations, loads and stores together (perf, Core i7-12650H P-core, round 17: four loads, five stores or six operations cost about one cycle;
 # a fit without a known mechanism; loops where the rule matters within 5 %: 304 -> 450 of 646)
 MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183, 1000000, 90, 167)
+# One cycle between multipliers and 1-cycle units (perf, Core i7-12650H P-core, round 17: per round 'mul, shift, mul' +2 cycles, 'mul, paddd' +1.4;
+# fresh chains within 5 %: 2 -> 89 of 89)
+MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13

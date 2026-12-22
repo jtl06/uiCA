@@ -324,6 +324,35 @@ BLENDV_RE = re.compile(r'^V(BLENDVP[SD]|PBLENDVB)[ _]') # see MicroArchConfig.ve
 def isVecOp(instrStr):
    return ('XMM' in instrStr) or ('YMM' in instrStr) or ('ZMM' in instrStr)
 
+ROUND_RE = re.compile(r'^V?ROUND')
+BYPASS_CLASSES = ( # the first match decides; see MicroArchConfig.clusterBypassDelay
+   (re.compile(r'V?(PMUL|PMADD)'), 'IMUL'),
+   (re.compile(r'V?(FN?MADD|FN?MSUB|CVTDQ2PS|CVTT?PS2DQ)'), 'FMUL'),
+   (re.compile(r'V?(MUL|MAX|MIN|CMP|DIV|R?SQRT|RCP|ROUND)[^ _]*[PS][SD][ _]'), 'FMUL'),
+   (re.compile(r'VP?BLENDV'), 'INT'),
+   (re.compile(r'V?((AND|OR|XOR|BLEND)[^ _]*[PS][SD]|PBLENDD|PBLENDVB)[ _]'), 'LOGIC'),
+   (re.compile(r'V?MOVS[SD]_?[^ ]* \(XMM, XMM(, XMM)?\)'), 'LOGIC'),
+   (re.compile(r'V?(PSLLDQ|PSRLDQ|PCMPGTQ)[ _]'), None),
+   (re.compile(r'V?(PAND|POR|PXOR|PADD|PSUB|PCMPEQ|PCMPGT|PMIN|PMAX|PAVG|PABS|PSLL|PSRL|PSRA|PSIGN|PSADBW)'), 'INT'),
+   (re.compile(r'V?MOVQ_?[^ ]* \(XMM, XMM\)'), 'INT'))
+bypassClasses = {}
+
+def bypassClass(instrStr):
+   if instrStr not in bypassClasses:
+      cls = None
+      if ('XMM' in instrStr) or ('YMM' in instrStr):
+         cls = 'AES' if isAES(instrStr) else next((c for r, c in BYPASS_CLASSES if r.match(instrStr)), None)
+      bypassClasses[instrStr] = cls
+   return bypassClasses[instrStr]
+
+def crossesClusters(producer, reader):
+   # MicroArchConfig.clusterBypassDelay
+   p = bypassClass(producer.prop.instr.instrStr)
+   r = bypassClass(reader.prop.instr.instrStr)
+   if p in ('IMUL', 'FMUL'):
+      return (r in ('INT', 'LOGIC', 'AES')) and (reader.actualPort in ('0', '1'))
+   return (r == 'FMUL') and ((p == 'INT') or ((p == 'LOGIC') and (producer.actualPort in ('0', '1'))))
+
 def isFastAdd(instrStr):
    return FAST_ADD_RE.match(instrStr) is not None
 
@@ -2161,6 +2190,7 @@ class Scheduler:
    def getReadyForDispatchCycle(self, clock, uop):
       opReadyCycle = -1
       fastAddInput = False # MicroArchConfig.fastAddDelaysAllInputs
+      clusterDelay = 0 # MicroArchConfig.clusterBypassDelay
       # MicroArchConfig.vecBypassCosts: the largest cost of a value, and the last operand from memory
       vecCosts = None
       vecCost = 0
@@ -2210,6 +2240,9 @@ class Scheduler:
                fastAddInput = True
             else:
                r += self.uArchConfig.fastAddBypassDelay
+         if (self.uArchConfig.clusterBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
+               and (not uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop) and crossesClusters(renInpOp.uop, uop)):
+            clusterDelay = self.uArchConfig.clusterBypassDelay * (2 if ROUND_RE.match(uop.prop.instr.instrStr) else 1)
          if vecCosts:
             inp = uop.prop.inputOperands[inpIdx]
             cls = vecValueClass(renInpOp)
@@ -2226,8 +2259,8 @@ class Scheduler:
             opReadyCycle = r
       if vecCosts:
          opReadyCycle = max(opReadyCycle + vecCost, memReadyCycle + vecCosts[0])
-      if fastAddInput:
-         opReadyCycle += self.uArchConfig.fastAddBypassDelay
+      if fastAddInput or clusterDelay: # (not both)
+         opReadyCycle += max(self.uArchConfig.fastAddBypassDelay if fastAddInput else 0, clusterDelay)
 
       readyCycle = opReadyCycle
       if opReadyCycle < uop.fusedUop.issued + self.uArchConfig.issueDispatchDelay:
