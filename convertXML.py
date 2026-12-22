@@ -33,8 +33,13 @@ DATA_FROM_LATENCY_CORRECTIONS = {
 # more on any ALU. SHLD and SHRD by CL are like those by an immediate: one every 1.5 cycles, 2 cycles from every input, no flags input.
 AMD_MICROCODED_PORTS = {'SHLD': {'b': 1, 'bc': 1, 'ad': 2}, 'SHRD': {'b': 1, 'bc': 1, 'ad': 2}, 'CMPXCHG': {'bc': 4, 'ad': 4},
                         'BSF': {'bc': 4, 'ad': 4, 'abcd': 1}, 'BSR': {'bc': 6, 'ad': 6}}
+# Not a slot of the instructions: ALU slots that are lost next to them because a dispatch group holds at most four ALU operations, which is not modeled
+# (0 if it ever is)
+AMD_MICROCODED_LOST_ALU_UOPS = 1
 def microcodedPorts(iclass):
-   return {'ports': AMD_MICROCODED_PORTS[iclass]}
+   ports = dict(AMD_MICROCODED_PORTS[iclass])
+   ports['abcd'] = ports.get('abcd', 0) + AMD_MICROCODED_LOST_ALU_UOPS
+   return {'ports': ports}
 
 # Corrections of single instructions for the experimental configurations: instruction string -> 'TP' (AMD) or 'TP_MS' (Intel, see
 # instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read, 'noFlagsR': no
