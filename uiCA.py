@@ -1729,6 +1729,20 @@ def isFMAUnitUop(prop):
       return False
    return name.startswith('PCLMUL') or (('0' in prop.possiblePorts) and (vecInstrClass(prop.instr.instrStr) in ('fpAddMul', 'fpOther', 'intMul', 'aes')))
 
+def getAccessWeight(prop, weights):
+   # MicroArchConfig.accessWeights: weight of a load or store-data uop, None for other uops. A load counts with the widest vector register that the
+   # instruction names, if this is wider than its memory operand
+   if not (prop.isLoadUop or prop.isStoreDataUop):
+      return None
+   instrStr = prop.instr.instrStr
+   if instrStr.startswith('PREFETCH'):
+      return min(weights)
+   nBytes = (memWidth(instrStr) or 0) // 8
+   if prop.isLoadUop:
+      nBytes = max([nBytes] + [n for reg, n in (('XMM', 16), ('YMM', 32), ('ZMM', 64)) if reg in instrStr])
+   nBytes = nBytes or 8
+   return next((w for n, w in zip((4, 8, 16, 32), weights) if nBytes <= n), weights[4])
+
 def isLoopBranchUop(prop):
    # MicroArchConfig.wbNoLoopBranch: the uop with the branch at the end of the loop, possibly fused with a compare or an ALU operation
    instr = prop.instr
@@ -1786,6 +1800,9 @@ class Scheduler:
       self.useStoreBudget = False # set in runSimulation if the loop has a store
       self.fmaBudget = 0 # MicroArchConfig.fmaUnitBudget: the account
       self.fmaUnitUops = {} # properties of a uop -> isFMAUnitUop
+      self.accessAccount = 0 # MicroArchConfig.accessBudget
+      self.codeUsesZMM = False # set in runSimulation
+      self.accessWeights = {} # properties of a uop -> getAccessWeight
       self.storeBudgetCosts = {} # properties of a uop -> getStoreBudgetCost
       self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
@@ -1918,6 +1935,11 @@ class Scheduler:
          cost = self.storeBudgetCosts[prop] = getStoreBudgetCost(prop, self.uArchConfig.vecStoreBudget)
       return cost
 
+   def getAccessWeight(self, prop):
+      if prop not in self.accessWeights:
+         self.accessWeights[prop] = getAccessWeight(prop, self.uArchConfig.accessWeights[1 if self.codeUsesZMM else 0])
+      return self.accessWeights[prop]
+
    def usesFMAUnit(self, prop):
       res = self.fmaUnitUops.get(prop)
       if res is None:
@@ -1963,6 +1985,10 @@ class Scheduler:
       if fmaUnitBudget:
          self.fmaBudget = min(self.fmaBudget + fmaUnitBudget[0], fmaUnitBudget[1])
 
+      accessBudget = self.uArchConfig.accessBudget
+      if accessBudget:
+         self.accessAccount = min(self.accessAccount + accessBudget[0], accessBudget[1])
+
       gprReadsLeft = self.uArchConfig.gprReadPorts
       if gprReadsLeft and not vecMemBudget:
          # MicroArchConfig.gprReadPorts: ALU ports first, then load, store-data and store-address ports (with vecMemBudget: in its order)
@@ -1982,6 +2008,8 @@ class Scheduler:
             continue
          if not queue:
             continue
+         if accessBudget and (self.accessAccount <= 0) and (self.getAccessWeight(queue[0][1].prop) is not None):
+            continue # MicroArchConfig.accessBudget
          if self.uArchConfig.gprReadPorts:
             # MicroArchConfig.gprReadPorts: the oldest ready uop decides, also if a younger one is dispatched, or none
             nReads = self.nGPRReads(queue[0][1], clock)
@@ -2044,6 +2072,9 @@ class Scheduler:
 
          if fmaUnitBudget and (uop.prop.isLoadUop or uop.prop.isStoreDataUop or self.usesFMAUnit(uop.prop)):
             self.fmaBudget -= fmaUnitBudget[2]
+
+         if accessBudget:
+            self.accessAccount -= self.getAccessWeight(uop.prop) or 0
 
          uop.dispatched = clock
          self.uops.remove(uop)
@@ -3359,6 +3390,8 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    scheduler = Scheduler(uArchConfig)
    scheduler.useStoreBudget = bool(uArchConfig.vecStoreBudget) and any(p.isStoreDataUop for instr in instructions for lamUop in instr.UopPropertiesList
                                                                        for p in (lamUop if isinstance(lamUop, (list, tuple)) else (lamUop,)))
+
+   scheduler.codeUsesZMM = any(('ZMM' in instr.instrStr) for instr in instructions)
 
    perfEvents: Dict[int, Dict[str, int]] = {}
    unroll = (not instructions[-1].isBranchInstr)

@@ -401,6 +401,11 @@ class MicroArchConfig:
       # multiply-add uop (isFMAUnitUop in uiCA.py) takes w; only the last kind waits until the account holds w, and younger uops of its port may
       # overtake it
       self.fmaUnitBudget = None
+      # (a, m): loads and stores take from an account to which each cycle adds a (up to m). A load or store-data uop is only dispatched while the account is
+      # above 0 (otherwise its port stays idle, also for younger uops), and takes its weight, by the number of bytes (up to 4, 8, 16, 32, 64; see
+      # getAccessWeight in uiCA.py): accessWeights[1] in code with a ZMM register, accessWeights[0] in other code
+      self.accessBudget = None
+      self.accessWeights = ()
 
    @property
    def rmwForwardDelay(self):
@@ -1229,3 +1234,7 @@ MicroArchConfigs['ICX'].wbNoLoopBranch = True
 
 # Loads, stores and uops of the multiply-add unit: at most 4.5 per cycle in the long run. A fit; the mechanism is not known.
 MicroArchConfigs['ICX'].fmaUnitBudget = (9, 300, 2)
+
+# Loads and stores by their width (weights measured): about 5 accesses of up to 8 bytes per cycle, 4.4 of 16, 3.2 of 32, 1.1 of 64
+MicroArchConfigs['ICX'].accessBudget = (1000, 5000)
+MicroArchConfigs['ICX'].accessWeights = ((200, 200, 225, 313, 870), (336, 372, 444, 588, 876))
