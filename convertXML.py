@@ -276,6 +276,26 @@ def applyICXGatherPorts(instrString, perfData):
    pd['lat'] = {k: (l - less if (len(k) == 3 and k[1] == 'REG0' and k[2] in ('addr', 'addrI')) else l) for k, l in pd['lat'].items()}
    return pd
 
+# ICX (perf, Xeon Gold 6314U, round 17): a value goes from a general-purpose to a vector (also MMX) register in one cycle, two less than in the data
+# (MOVQ there and back: 4.00 cycles; that MOVQ to a general-purpose register keeps its 3 follows from its write-back conflicts on port 0).
+# CVTSI2SS and CVTUSI2SS from a 64-bit register: three less.
+ICX_TO_VEC_RE = re.compile(r'V?(MOV[DQ]|PINSR[BWDQ]|PBROADCAST[BWDQ]|CVTU?SI2S[SD])(_\w+)? \(([XYZ]MM|MM), ')
+
+def applyICXToVecLatency(instrString, perfData):
+   if not ICX_TO_VEC_RE.match(instrString):
+      return perfData
+   ops = instrString[instrString.index('(')+1:-1].split(', ')
+   gprs = [i for i, op in enumerate(ops) if op in ('R32', 'R64')]
+   if not gprs:
+      return perfData
+   less = 3 if (('SI2SS' in instrString) and (ops[gprs[0]] == 'R64')) else 2
+   # operands are named by their position; the forms without a mask in their string have it as an operand, too
+   k = ('REG%d' % (gprs[0] + (1 if (instrString.startswith('VPBROADCAST') and 'K' not in ops) else 0)), 'REG0')
+   pd = dict(perfData)
+   pd['lat'] = dict(pd['lat'])
+   pd['lat'][k] -= less
+   return pd
+
 def applyInstrCorrections(arch, instrString, perfData):
    c = INSTR_CORRECTIONS.get(arch, {}).get(instrString)
    if not c:
@@ -854,6 +874,7 @@ def main():
                pd = applyZmmPort5(name, d['string'], pd0)
                if name == 'ICX':
                   pd = applyICXGatherPorts(d['string'], pd)
+                  pd = applyICXToVecLatency(d['string'], pd)
                if pd is not pd0:
                   d['perfData'] = len(perfDataForArch[name])
                   perfDataForArch[name].append(pd)
