@@ -332,6 +332,9 @@ class MicroArchConfig:
       self.microcodeExtraCycles = ()
       # other instructions with foldedShiftDelay: beginnings of the uops.info string without a leading V. They do not hold their port (foldedShiftPortCycles)
       self.foldedDelayInstrs = ()
+      # with renameImmediateFolding: the flags of an ADD, SUB, INC or DEC that the renamer computes are ready this many cycles after its input (None: they
+      # are not modeled, a reader depends on the instruction that wrote flags before)
+      self.foldedFlagDelay = None
       # with renameImmediateFolding: additional latency for the data of a store
       self.foldedStoreDataDelay = 0
       # with storeForwardFailCommit: a load of B bytes from a store of more than 8 bytes that has all of them fails to forward if they lie in more than
@@ -1186,6 +1189,7 @@ MicroArchConfigs['ADL-P'].storeForwardWideCross = True
 # Only some units take a register and the immediate that the renamer still has to add to it (perf, Core i7-12650H P-core, round 17: 'add r11, 8' or
 # 'lea r11, [r11+8]' before the reader)
 MicroArchConfigs['ADL-P'].foldedStoreDataDelay = 1
+MicroArchConfigs['ADL-P'].foldedFlagDelay = 1
 MicroArchConfigs['ADL-P'].foldedDelayInstrs = ('BSWAP', 'BT', 'BZHI', 'BEXTR', 'CQO', 'MOVBE', 'MOVD', 'MOVQ', 'PINSR', 'CVTSI2S')
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13

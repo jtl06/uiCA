@@ -310,6 +310,21 @@ class RenamedOperand:
       return ready
 
 
+class DelayedOperand:
+   # the value of another renamed operand, some cycles later (MicroArchConfig.foldedFlagDelay)
+   __slots__ = ('nonRenamedOperand', 'uop', 'source', 'delay')
+
+   def __init__(self, nonRenamedOperand, source, delay):
+      self.nonRenamedOperand = nonRenamedOperand
+      self.uop = source.uop # the uop that has to be executed first
+      self.source = source
+      self.delay = delay
+
+   def getReadyCycle(self):
+      ready = self.source.getReadyCycle()
+      return None if (ready is None) else (ready + self.delay)
+
+
 RenameDictEntry = namedtuple('RenameDictEntry', ['renamedOp', 'renamedByElim32BitMove'])
 ROTATE_CARRY_RMW_RE = re.compile(r'^(RCL|RCR)[ _]') # see MicroArchConfig.rotateCarryRMWForwardDelay
 FOLDED_SHIFT_RE = re.compile(r'^(SHL|SHR|SAR|SAL|ROL|ROR|SHLX|SHRX|SARX|RORX)[ _]')
@@ -712,6 +727,9 @@ class Renamer:
                         self.curInstrFoldedWidth[getCanonicalReg(op.reg)] = getRegSize(op.reg)
                         # the register has a new value (e.g., add r9, 1 changes the address of [rax+r9*4])
                         self.absValGen.setAbstractValueForCurInstr(getCanonicalReg(op.reg), uop.prop.instr)
+                        if self.uArchConfig.foldedFlagDelay is not None:
+                           for flagOp in uop.prop.instr.outputFlagOperands:
+                              self.curInstrRndRenameDict[flagOp.flags] = RenameDictEntry(DelayedOperand(flagOp, entry.renamedOp, self.uArchConfig.foldedFlagDelay), False)
                         continue
                      self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(RenamedOperand(uop=uop, ready=-1), False)
 
