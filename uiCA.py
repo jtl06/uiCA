@@ -2585,8 +2585,8 @@ class Scheduler:
             prev.queues = (prev.queues & {0, 1, 2}) or prev.queues
          newItems.append(item)
 
-      # items without a class: the queues of their addresses
-      memItems = [item for item in newItems if item.usesLoadPort and (item.follows is None)]
+      # items without a class: the queues of their addresses (a read-modify-write counts once: its store address has other ports)
+      memItems = [item for item in newItems if item.usesLoadPort or (item.hasStoreAddr and (item.follows is None))]
       candidates = sorted(sorted(range(3), key=lambda q: (old[q], q))[:max(1, len(memItems))])
       for k, item in enumerate(memItems):
          if not item.queues:
@@ -2610,11 +2610,12 @@ class Scheduler:
       item.issueSlot = issueSlot
       item.uops = [u for u in fusedUop.getUnfusedUops() if u.prop.possiblePorts and (not u.eliminated) and (not u.prop.isUnqueued)]
       item.aluUop = None
-      item.usesLoadPort = False
+      item.usesLoadPort = item.hasStoreAddr = False
       hasStoreData = False
       for uop in item.uops:
          ports = uop.prop.possiblePorts
-         item.usesLoadPort = item.usesLoadPort or any((p in self.uArchConfig.loadPorts) for p in ports) or uop.prop.isStoreAddressUop
+         item.usesLoadPort = item.usesLoadPort or any((p in self.uArchConfig.loadPorts) for p in ports)
+         item.hasStoreAddr = item.hasStoreAddr or uop.prop.isStoreAddressUop
          if (not any((p in self.uArchConfig.loadPorts) for p in ports)) and any((p in 'abcdq') for p in ports):
             item.aluUop = uop
          if uop.prop.isStoreDataUop and any((p in 'st') for p in ports):
@@ -3209,7 +3210,7 @@ def setQueueProperties(instr, uArchConfig):
 
 class QueueItem:
    # MicroArchConfig.queueBinding: a fused uop on its way to the queues
-   __slots__ = ('fusedUop', 'issueSlot', 'uops', 'aluUop', 'queues', 'isBranch', 'isALUBranch', 'isStore', 'follows', 'queue', 'usesLoadPort')
+   __slots__ = ('fusedUop', 'issueSlot', 'uops', 'aluUop', 'queues', 'isBranch', 'isALUBranch', 'isStore', 'follows', 'queue', 'usesLoadPort', 'hasStoreAddr')
 
 
 class InstrInstance:
