@@ -229,6 +229,8 @@ def bankLimitedLoads(instructions, uArchConfig):
          if reg in GPRegs:
             d, o = delta(instr, reg), offsets.get(reg, 0)
             offsets[reg] = o + d if (d is not None and o is not None) else None
+      if instr.implicitRSPChange and (offsets.get('RSP', 0) is not None):
+         offsets['RSP'] = offsets.get('RSP', 0) + instr.implicitRSPChange
 
    def position(n, memAddr):
       # (offset, change per iteration), None if unknown
@@ -237,8 +239,8 @@ def bankLimitedLoads(instructions, uArchConfig):
          return offset + instructions[n].endAddress, 0
       for r, scale in ((memAddr.get('base'), 1), (memAddr.get('index'), memAddr.get('scale') or 1)):
          if r:
-            if offsets.get(getCanonicalReg(r), 0) is None:
-               return None
+            if (getCanonicalReg(r) not in GPRegs) or (offsets.get(getCanonicalReg(r), 0) is None):
+               return None # (also the vector index of a gather)
             offset += scale * (before[n].get(getCanonicalReg(r)) or 0)
             step += scale * offsets.get(getCanonicalReg(r), 0)
       return offset, step
