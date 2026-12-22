@@ -1569,6 +1569,23 @@ def isBudgetVecOp(prop):
    return (max(prop.latencies.values(), default=1) <= 1) or (BUDGET_OP_RE.match(prop.instr.instrStr) is not None)
 
 
+STORE_BUDGET_EXCLUDED_RE = re.compile(r'^V?(PMULL|PMULH|PMADD)') # see getStoreBudgetCost
+
+def getStoreBudgetCost(prop, weights):
+   # MicroArchConfig.vecStoreBudget: the weight of a uop, and whether it waits for the account
+   if prop.isLoadUop:
+      return (weights[2], False)
+   if prop.isStoreDataUop:
+      return (weights[3], False)
+   instrStr = prop.instr.instrStr
+   if (prop.isStoreAddressUop or prop.divCycles or (('XMM' not in instrStr) and ('YMM' not in instrStr)) or (not prop.possiblePorts)
+         or any((p not in ('0', '1', '5')) for p in prop.possiblePorts) or STORE_BUDGET_EXCLUDED_RE.match(instrStr)):
+      return (0, False)
+   lat = max(prop.latencies.values(), default=1)
+   if 'YMM' in instrStr:
+      return (0, False) if (lat <= 1) else (weights[8 if (lat <= 3) else 9], True)
+   return (weights[4 if (lat <= 1) else 5 if (lat <= 3) else 6], True)
+
 INT_DIVIDE_RE = re.compile(r'^I?DIV[ _]') # see MicroArchConfig.intDividerPort
 INT_DIVIDE_NARROW_RE = re.compile(r'[(, ](R8[lh]|[RM](8|16))[,)]')
 
@@ -1616,6 +1633,9 @@ class Scheduler:
       self.wbWaits = {} # MicroArchConfig.wbMaxOvertakes: ready uop -> number of cycles in which its result cycle was taken
       self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
       self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
+      self.storeBudget = 0 # MicroArchConfig.vecStoreBudget: the account
+      self.useStoreBudget = False # set in runSimulation if the loop has a store
+      self.storeBudgetCosts = {} # properties of a uop -> getStoreBudgetCost
       self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
    def isFull(self):
@@ -1741,7 +1761,15 @@ class Scheduler:
          self.budgetCosts[prop] = costs
       return costs
 
+   def getStoreBudgetCost(self, prop):
+      cost = self.storeBudgetCosts.get(prop)
+      if cost is None:
+         cost = self.storeBudgetCosts[prop] = getStoreBudgetCost(prop, self.uArchConfig.vecStoreBudget)
+      return cost
+
    def mayDispatch(self, uop):
+      if self.useStoreBudget and (self.storeBudget <= 0) and self.getStoreBudgetCost(uop.prop)[1]:
+         return False
       account = self.getBudgetCosts(uop.prop)[2]
       return (account is None) or (self.budgets[account] > 0)
 
@@ -1767,6 +1795,8 @@ class Scheduler:
             applicablePorts.remove('3' if uop2.idx < uop3.idx else '2')
 
       vecMemBudget = self.uArchConfig.vecMemBudget
+      if self.useStoreBudget:
+         self.storeBudget = min(self.storeBudget + self.uArchConfig.vecStoreBudget[0], self.uArchConfig.vecStoreBudget[1])
       if vecMemBudget:
          self.budgets = [min(b + vecMemBudget, self.uArchConfig.vecMemBudgetCap) for b in self.budgets]
          # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
@@ -1849,6 +1879,8 @@ class Scheduler:
             c0, c1, _ = self.getBudgetCosts(uop.prop)
             self.budgets[0] -= c0
             self.budgets[1] -= c1
+         if self.useStoreBudget:
+            self.storeBudget -= self.getStoreBudgetCost(uop.prop)[0]
 
          uop.dispatched = clock
          self.uops.remove(uop)
@@ -3159,6 +3191,8 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    retireQueue = deque()
    rb = ReorderBuffer(retireQueue, uArchConfig)
    scheduler = Scheduler(uArchConfig)
+   scheduler.useStoreBudget = bool(uArchConfig.vecStoreBudget) and any(p.isStoreDataUop for instr in instructions for lamUop in instr.UopPropertiesList
+                                                                       for p in (lamUop if isinstance(lamUop, (list, tuple)) else (lamUop,)))
 
    perfEvents: Dict[int, Dict[str, int]] = {}
    unroll = (not instructions[-1].isBranchInstr)

@@ -340,6 +340,10 @@ class MicroArchConfig:
       self.firstStoreWrittenAlone = False
       # with storeForwardFailCommit: if this many loads have already waited for the store, a further one needs 'repeat' more cycles (None: no limit)
       self.storeForwardFailLoads = None
+      # In loops with a store, vector operations share a budget with loads and stores: (added per cycle, largest value, load uop, store-data uop, 128-bit
+      # operation with a latency of 1, of 2 or 3, of 4 or more, largest debt (without effect), 256-bit operation with a latency of 2 or 3, of 4 or more).
+      # Loads and stores take their weight but do not wait; an operation (getStoreBudgetCost in uiCA.py) is only dispatched while the account is above 0
+      self.vecStoreBudget = None
       # if > 0: at most this many unlaminated uops (entries of the instruction queue with several issue slots) are issued per cycle; the next one starts the
       # next issue group
       self.unlaminatedPerCycle = 0
@@ -1109,5 +1113,8 @@ MicroArchConfigs['ADL-P'].intDividerPort = '1'
 MicroArchConfigs['ADL-P'].intDividerPortCycles = 2
 # At most two unlaminated uops are issued per cycle (perf, Core i7-12650H P-core, round 17; loops where the rule matters within 5 %: 5 -> 44 of 48)
 MicroArchConfigs['ADL-P'].unlaminatedPerCycle = 2
+# 128-bit operations, loads and stores together (perf, Core i7-12650H P-core, round 17: four loads, five stores or six operations cost about one cycle;
+# a fit without a known mechanism; loops where the rule matters within 5 %: 304 -> 450 of 646)
+MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183, 1000000, 90, 167)
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
