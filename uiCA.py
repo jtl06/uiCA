@@ -909,7 +909,7 @@ class FrontEnd:
          else:
             allBlocksCanBeCached = all(canBeInDSB(block, uArchConfig.DSBBlockSize) for block in cacheBlocksForFirstRound)
 
-         allInstrsCanBeUsedByLSD = all(instrI.instr.canBeUsedByLSD() for cb in cacheBlocksForFirstRound for instrI in cb)
+         allInstrsCanBeUsedByLSD = all(instrI.instr.canBeUsedByLSD(self.uArchConfig) for cb in cacheBlocksForFirstRound for instrI in cb)
          nUops = sum(len(instrI.uops) for cb in cacheBlocksForFirstRound for instrI in cb)
          if allBlocksCanBeCached and self.uArchConfig.LSDEnabled and allInstrsCanBeUsedByLSD and (nUops <= self.uArchConfig.IDQWidth):
             self.uopSource = 'LSD'
@@ -1157,7 +1157,9 @@ class FrontEnd:
       self.allGeneratedInstrInstances.extend(cacheBlock)
       if self.uopSource == 'LSD':
          for instrI in cacheBlock:
-            self.IDQ.extend(instrI.uops)
+            for lamUop in instrI.uops:
+               self.addStackSyncUop(None, lamUop.getUnfusedUops()[0])
+               self.IDQ.append(lamUop)
             instrI.source = 'LSD'
             for uop in instrI.uops:
                uop.uopSource = 'LSD'

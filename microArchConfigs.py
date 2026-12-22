@@ -330,6 +330,8 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # implicit changes of RSP (PUSH, POP) and writes of AH, BH, CH, DH do not keep a loop out of the loop stream detector
+      self.lsdStackAndHigh8 = False
       # once the microcode sequencer has delivered a uop, the uop cache does not go on to another block in the cycle in which it delivers the end of the
       # loop
       self.dsbTakenBranchEndsCycle = False
@@ -1134,6 +1136,8 @@ MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
 MicroArchConfigs['ADL-P'].storeForwardAppend = True
 # AESKEYGENASSIST: 13 cycles, and the front end waits (perf, Core i7-12650H P-core, round 17)
 MicroArchConfigs['ADL-P'].dsbTakenBranchEndsCycle = True
+# LSD.UOPS counts all uops of loops with PUSH, POP or a write of AH or DH
+MicroArchConfigs['ADL-P'].lsdStackAndHigh8 = True
 MicroArchConfigs['ADL-P'].microcodeExtraCycles = (('AESKEYGENASSIST ', 8, 7), ('VAESKEYGENASSIST ', 8, 7))
 # SHA256RNDS2 and SHA1RNDS4 share one resource
 MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)

@@ -105,7 +105,9 @@ class Instr:
    def __repr__(self):
        return "Instr: " + str(self.__dict__)
 
-   def canBeUsedByLSD(self):
+   def canBeUsedByLSD(self, uArchConfig):
+      if uArchConfig.lsdStackAndHigh8:
+         return not self.uopsMS
       return not (self.uopsMS or self.implicitRSPChange or any((op.reg in High8Regs) for op in self.outputRegOperands))
 
    def isLastDecodedInstr(self):
