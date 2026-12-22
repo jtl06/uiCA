@@ -331,6 +331,19 @@ class MicroArchConfig:
       # read it may only use the first loadLineSlots load ports. 0: off; 1: address registers are multiples of 64; 2: loads with different address
       # registers never share a bank
       self.loadBanks = 0
+      # A load waits for the youngest older store that wrote any of its bytes, if that store does not have all of them: (visible, latency, repeat). The
+      # stores are written to the cache in program order after they have retired, up to two of the same line per cycle; W is the cycle in which the
+      # store is written. A load that is dispatched before W + visible gets its value at the latest of W + latency, its normal time + repeat, and the
+      # time from storeForwardFailDelay; a later one is not delayed. None: only storeForwardFailDelay and storeForwardFailInterval
+      self.storeForwardFailCommit = None
+      # with storeForwardFailCommit: a store that did not have to wait for the one before it is written alone (not paired with the next)
+      self.firstStoreWrittenAlone = False
+      # with storeForwardFailCommit: if this many loads have already waited for the store, a further one needs 'repeat' more cycles (None: no limit)
+      self.storeForwardFailLoads = None
+      # with storeForwardFailCommit: a narrower store at the first byte of the load does not block it if the load reads 2 to 8 bytes for general-purpose
+      # registers (without sign extension), or 16 bytes into XMM registers from a store of at least 4 bytes; the value is available
+      # storeForwardDelay + this many cycles after the store's address and data, and the load only waits for older stores of the other bytes
+      self.storeForwardPartialDelay = None
 
    @property
    def rmwForwardDelay(self):
@@ -1074,3 +1087,14 @@ MicroArchConfigs['ADL-P'].renamerImmediateLimit = 1024
 # Three loads per cycle need three banks, not two lines (perf, Core i7-12650H P-core, round 17: six loads at offset 0 of six lines 3.02 cycles, at offsets
 # 0, 8, 16, ... 2.00, 0 and 4 alternating 2.00, 0 and 2 3.02; loops where the old and the new rule disagree within 5 %: 1 -> 44 of 57)
 MicroArchConfigs['ADL-P'].loadBanks = 1
+# Failed store forwarding (perf, round 17): 2, 4, 8 and 16 stores to one line and a wider load take 16, 17, 19 and 23 cycles on a Core i7-12650H P-core, 17,
+# 18, 20 and 24 on a Xeon Gold 6314U: pairs of stores, on Golden Cove after the first one alone. Two loads that wait for the same stores overlap. Loads
+# with a narrower store at their first byte ('mov [m], r14d; mov r9, [m]': 1.00 cycles, no blocked loads) do not wait on Golden Cove, on Ice Lake they do.
+# Fresh probes within 5 %: ADL-P 32 -> 244 of 356, ICX 37 -> 219 of 340.
+MicroArchConfigs['ADL-P'].storeForwardFailCommit = (7, 14, 7)
+MicroArchConfigs['ADL-P'].firstStoreWrittenAlone = True
+MicroArchConfigs['ADL-P'].storeForwardFailLoads = 2
+MicroArchConfigs['ADL-P'].storeForwardPartialDelay = 14
+MicroArchConfigs['ADL-P'].storeForwardFailDelay = 13
+MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
+MicroArchConfigs['ICX'].storeForwardFailDelay = 13
