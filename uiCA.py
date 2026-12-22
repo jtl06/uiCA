@@ -252,7 +252,7 @@ class StoreBufferEntry:
       self.run = None
 
 class WriteBufferRun:
-   __slots__ = ('idx', 'terms', 'low', 'high', 'bytes', 'start', 'written')
+   __slots__ = ('idx', 'terms', 'low', 'high', 'bytes', 'start', 'wasPartial')
 
    def __init__(self, idx, terms, start):
       self.idx = idx
@@ -260,7 +260,7 @@ class WriteBufferRun:
       self.low = self.high = None # first byte, and the one after the last (known offsets of the address)
       self.bytes = set()
       self.start = start # cycle in which its first store leaves
-      self.written = False # no store can join it any more
+      self.wasPartial = False # whether it was partial when a later store entered as the first one of its cycle
 
    def isPartial(self, unit):
       # whether the run has written some, but not all bytes of a unit
@@ -311,14 +311,15 @@ class WriteBuffer:
       store.entered = entered
       self.mayEnterWithLast = isFirst and (not waits) and (not isWide)
 
-      if isFirst and self.runs:
+      written = False # whether no store can join the last run any more
+      if self.runs:
          run = self.runs[-1]
-         if (entered >= run.start + 2) and run.isPartial(self.unit):
-            run.written = True
+         run.wasPartial = run.wasPartial or (isFirst and run.isPartial(self.unit))
+         written = run.wasPartial and (entered >= run.start + 2)
 
       last = self.last
       run = offset = None
-      if (last is not None) and (not isWide) and (last.left >= entered - 1) and (not self.runs[-1].written):
+      if (last is not None) and (not isWide) and (last.left >= entered - 1) and (not written):
          offset = self.distanceInBlock(self.runs[-1], store)
          if offset is not None:
             run = self.runs[-1]
@@ -332,7 +333,7 @@ class WriteBuffer:
          run = WriteBufferRun(len(self.runs), self.getAddress(store)[0], store.left)
          if (not isWide) and self.runs:
             oldRun = self.runs[-1]
-            if oldRun.written and (entered < oldRun.start + self.linger):
+            if written and (entered < oldRun.start + self.linger):
                offset = self.distanceInBlock(oldRun, store)
                if offset is not None:
                   run.low, run.high, run.bytes = oldRun.low, oldRun.high, set(oldRun.bytes)
