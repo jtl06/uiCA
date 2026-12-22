@@ -10,7 +10,7 @@ from collections import Counter, deque, namedtuple, OrderedDict
 from concurrent import futures
 from functools import lru_cache
 from heapq import heappop, heappush, heapify
-from itertools import count, repeat
+from itertools import count, repeat, islice
 from operator import attrgetter
 from typing import List, Dict, NamedTuple, Optional
 
@@ -722,7 +722,7 @@ class FrontEnd:
 
    def cycle(self, clock):
       issueUops = []
-      if not self.reorderBuffer.isFull() and not self.scheduler.isFull(): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
+      if not self.reorderBuffer.isFull() and not self.scheduler.isFull() and self.reorderBuffer.memOpsFit(self.IDQ): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
          issueUops = self.renamer.cycle(self.scheduler.getFreeLoadQueueEntries(clock))
 
       for fusedUop in issueUops:
@@ -1212,6 +1212,10 @@ class ReorderBuffer:
       self.nGPRRegs = 0
       self.pendingFrees = [] # heap of (cycle from which the registers can be allocated, vector registers, general-purpose registers)
       self.regKinds = {} # fused uop -> (vector registers, general-purpose registers)
+      # MicroArchConfig.loadBufferSize, storeBufferSize: entries in use
+      self.memBuffers = (uArchConfig.loadBufferSize is not None) or (uArchConfig.storeBufferSize is not None)
+      self.nLoads = 0
+      self.nStores = 0
       self.clock = -1
 
    def isEmpty(self):
@@ -1233,6 +1237,19 @@ class ReorderBuffer:
             return True
       return False
 
+   def memOpsFit(self, IDQ):
+      # MicroArchConfig.loadBufferSize, storeBufferSize: whether the loads and stores of the next issueWidth uops fit
+      if not self.memBuffers:
+         return True
+      nLoads, nStores = self.nLoads, self.nStores
+      for lamUop in islice(IDQ, self.uArchConfig.issueWidth): # an entry of the queue counts as one uop, also if it is unlaminated
+         for fusedUop in lamUop.getFusedUops():
+            l, s = countLoadsAndStores(fusedUop)
+            nLoads += l
+            nStores += s
+      return (((self.uArchConfig.loadBufferSize is None) or (nLoads <= self.uArchConfig.loadBufferSize))
+              and ((self.uArchConfig.storeBufferSize is None) or (nStores <= self.uArchConfig.storeBufferSize)))
+
    def cycle(self, clock, newUops):
       self.clock = clock
       self.retireUops(clock)
@@ -1250,6 +1267,10 @@ class ReorderBuffer:
             fusedUop.retired = clock
             fusedUop.retireIdx = nRetiredInSameCycle
             nRetiredInSameCycle += 1
+            if self.memBuffers:
+               l, s = countLoadsAndStores(fusedUop)
+               self.nLoads -= l
+               self.nStores -= s
             if self.regFiles:
                v, g = self.regKinds.pop(fusedUop, (0, 0))
                if v:
@@ -1262,6 +1283,10 @@ class ReorderBuffer:
    def addUops(self, clock, newUops):
       for fusedUop in newUops:
          self.uops.append(fusedUop)
+         if self.memBuffers:
+            l, s = countLoadsAndStores(fusedUop)
+            self.nLoads += l
+            self.nStores += s
          if self.regFiles:
             v = g = 0
             for uop in fusedUop.getUnfusedUops():
@@ -1294,6 +1319,11 @@ class ReorderBuffer:
       return self.uArchConfig.internalUopAllocatesReg and any(
          u.prop.possiblePorts and (not u.eliminated) and not (u.prop.isLoadUop or u.prop.isStoreAddressUop or u.prop.isStoreDataUop)
          and all(isinstance(op, PseudoOperand) for op in u.prop.outputOperands) and hasVecRegOperand(u.prop.instr) for u in uops)
+
+
+def countLoadsAndStores(fusedUop):
+   uops = fusedUop.getUnfusedUops()
+   return sum(1 for u in uops if u.prop.isLoadUop), sum(1 for u in uops if u.prop.isStoreDataUop)
 
 
 def hasVecRegOperand(instr):

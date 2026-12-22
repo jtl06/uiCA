@@ -303,6 +303,10 @@ class MicroArchConfig:
       self.splitLoadAllocatesReg = False
       # with vecRegFileSize: so does each uop of such an instruction that is neither load nor store and passes its result only to other uops of it
       self.internalUopAllocatesReg = False
+      # entries of the load buffer and the store buffer (None: no limit); a load uop or a store holds one from issue to retirement, and no group is
+      # issued while the loads (stores) of the next issueWidth uops do not fit
+      self.loadBufferSize = None
+      self.storeBufferSize = None
 
    @property
    def rmwForwardDelay(self):
@@ -1014,3 +1018,10 @@ MicroArchConfigs['ADL-P'].portRankEliminated = True
 MicroArchConfigs['ICX'].splitLoadAllocatesReg = True
 MicroArchConfigs['ICX'].internalUopAllocatesReg = True
 MicroArchConfigs['ADL-P'].splitLoadAllocatesReg = True
+# Load buffer and store buffer (perf, round 17: two divider chains with loads or stores between them, 9 load forms and 10 store forms; the step is
+# between 128 and 129 loads and 72 and 73 stores on ICX, 192 and 193, 112 and 113 on ADL-P in every form; Intel documents the same sizes). A store
+# really holds its entry until it is written to the cache; not modeled.
+MicroArchConfigs['ICX'].loadBufferSize = 128
+MicroArchConfigs['ICX'].storeBufferSize = 72
+MicroArchConfigs['ADL-P'].loadBufferSize = 192
+MicroArchConfigs['ADL-P'].storeBufferSize = 112
