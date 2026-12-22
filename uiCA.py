@@ -2651,8 +2651,23 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             for latLevel in remainingLatClassLevels:
                nonMemUopProps[-1].inputOperands.extend(latClasses[latLevel])
 
+      if (uArchConfig.adcMemLateCarry and re.match(r'(ADC|SBB)[ _]', instr.instrStr) and instr.outputMemOperands and instr.inputRegOperands
+            and (len(nonMemPcs) == 3) and (len(loadPseudoOps) == 1) and (len(storePseudoOps) == 1)):
+         # MicroArchConfig.adcMemLateCarry
+         pcs = sorted(nonMemPcs, key=len, reverse=True) # (stable)
+         sumOp = PseudoOperand()
+         sumLat = 2 if any((op.reg in High8Regs) for op in instr.inputRegOperands) else 1
+         outOps = instr.outputFlagOperands + instr.outputRegOperands
+         instr.UopPropertiesList = (loadUopProps + [UopProperties(instr, pcs[0], loadPseudoOps + instr.inputRegOperands, [sumOp], {sumOp: sumLat}),
+                                                    UopProperties(instr, pcs[1], instr.inputFlagOperands + [sumOp], storePseudoOps, {storePseudoOps[0]: 1})]
+                                    + storeUopProps
+                                    + [UopProperties(instr, pcs[2], instr.inputFlagOperands + [sumOp], outOps, {op: 1 for op in outOps})])
+      else:
+         instr.UopPropertiesList = None
+
       # nonMemUopProps need to come after loadUopProps, and storeUopProps after nonMemUopProps because of PseudoOps and micro-fusion
-      instr.UopPropertiesList = loadUopProps + list(nonMemUopProps) + storeUopProps
+      if instr.UopPropertiesList is None:
+         instr.UopPropertiesList = loadUopProps + list(nonMemUopProps) + storeUopProps
 
       for _ in range(0, instr.retireSlots - len(instr.UopPropertiesList)):
          uopProp = UopProperties(instr, None, [], [], {})

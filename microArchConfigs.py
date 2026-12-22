@@ -409,6 +409,9 @@ class MicroArchConfig:
       # with intDividerPort, instead of intDividerPortCycles: further cycles in which the port takes no other uop after a divide, by the size of the divisor
       # (up to 16 bits, 32, 64); the uop that occupies the divider is then the first uop of the instruction that can only use intDividerPort
       self.intDividerPortCyclesBySize = None
+      # if True: ADC and SBB with a memory destination and a register source add the register to the loaded value first and the carry flag after that, in two
+      # uops (the value to store, and the flags), so the carry goes from one of them to the next in one cycle
+      self.adcMemLateCarry = False
 
    @property
    def rmwForwardDelay(self):
@@ -1245,3 +1248,6 @@ MicroArchConfigs['ICX'].accessWeights = ((200, 200, 225, 313, 870), (336, 372, 4
 # DIV and IDIV have a divider behind port 1; a 64-bit divide keeps the port busy for one more cycle (measured)
 MicroArchConfigs['ICX'].intDividerPort = '1'
 MicroArchConfigs['ICX'].intDividerPortCyclesBySize = (0, 0, 1)
+
+# ADC and SBB to memory read the carry late: chains through the carry flag take one cycle per instruction
+MicroArchConfigs['ICX'].adcMemLateCarry = True
