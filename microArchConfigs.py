@@ -418,6 +418,9 @@ class MicroArchConfig:
       # if True: one more cycle after the uop cache if it was read in an odd number of cycles since the last microcoded instruction, in one of them past the
       # branch that closes the loop, and in the last one for more than one uop
       self.microcodeAfterOddCycles = False
+      # if True: taking port 1 away from the vector instructions in code with ZMM registers keeps the order of an instruction's port data (which decides the
+      # uop that is the last one); if False, the changed entries go to the end
+      self.zmmPortsKeepOrder = False
 
    @property
    def rmwForwardDelay(self):
@@ -1266,3 +1269,6 @@ MicroArchConfigs['ICX'].mulHighSecondUop = True
 MicroArchConfigs['ICX'].microcodeExtraCycles = (('SHA256MSG1 (XMM, XMM', 2, 1), ('SHA256MSG1 (XMM, M128', 3, 2), ('SHA256MSG2 (XMM, M128', 2, 2),
                                                 ('SHA1MSG2 (XMM, M128', 2, 1), ('AESKEYGENASSIST', 7, 6), ('VAESKEYGENASSIST', 7, 6))
 MicroArchConfigs['ICX'].microcodeAfterOddCycles = True
+
+# {'01': 1, '5': 1} becomes {'0': 1, '5': 1} in code with ZMM registers, not {'5': 1, '0': 1} (the uop on port 5 is the last one)
+MicroArchConfigs['ICX'].zmmPortsKeepOrder = True
