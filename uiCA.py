@@ -347,7 +347,7 @@ class Renamer:
       if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
          self.renamerActiveCycle -= 1
          return [] # MicroArchConfig.loadQueueSize
-      if not continued:
+      if renamerUops and not continued:
          self.microcodeSlots = 0
       if microcoded:
          self.microcodeInstrI = microcoded
