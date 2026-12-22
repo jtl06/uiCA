@@ -859,3 +859,6 @@ MicroArchConfigs['ADL-E'].zeroLatencyDestNotRead = True
 # Three independent popcnt and eight lea per iteration run at 3.00 cycles, port 1 executes only the popcnt. Without a limit, one lea on port 1
 # starves until it blocks the reorder buffer (predicted: 3.67). The probes are reproduced by every limit from 2 to 32 cycles.
 MicroArchConfigs['ADL-P'].wbMaxOvertakes = 16
+# One additional cycle between an AES round and another vector operation, in both directions (perf, Core i7-12650H P-core: aesenc + pxor, paddd,
+# shufps or andps in a chain 6.0 cycles per pair, aesenc alone 3.0)
+MicroArchConfigs['ADL-P'].aesBypassDelay = 1
