@@ -372,6 +372,9 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                if ((not mayBeEliminated) and (sameReg or not uArchConfig.experimental)
                      and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
                   continue
+               if (uArchConfig.zeroLatencyDestNotRead and ('R' not in instrD['rw'][inpN]) and outputOperandsDict
+                     and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
+                  continue
                regOp = RegOperand(inpR)
                inputRegOperands.append(regOp)
                for outN, outOps in outputOperandsDict.items():
@@ -653,6 +656,9 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
 
    if len(instructions) > 0:
       instructions[-1].isLastInstr = True
+      if uArchConfig.secondTakenBranchPort and instructions[-1].isBranchInstr:
+         # the uop of a macro-fused branch belongs to the previous instruction
+         (instructions[-2] if (instructions[-1].macroFusedWithPrevInstr and len(instructions) > 1) else instructions[-1]).isTakenBranchUopInstr = True
       if uArchConfig.takenBranchPort and instructions[-1].isBranchInstr:
          # the uop of a macro-fused branch belongs to the previous instruction
          branchUopInstr = instructions[-2] if (instructions[-1].macroFusedWithPrevInstr and len(instructions) > 1) else instructions[-1]

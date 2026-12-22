@@ -16,7 +16,10 @@ class MicroArchConfig:
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
-                complexAddressLoadDelay=0, sharedThroughputKeys=()):
+                complexAddressLoadDelay=0, sharedThroughputKeys=(),
+                zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
+                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
+                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -221,6 +224,36 @@ class MicroArchConfig:
       # ((key, (prefix of an instruction's uops.info string, ...)), ...): the instructions that match a prefix share one throughput limit
       # (Instr.TPKey): each blocks it for its own TP
       self.sharedThroughputKeys = sharedThroughputKeys
+      # if True: a register operand that an instruction only writes (according to XED) is not an input if uops.info measured a latency of 0 from
+      # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers); if False, the instruction waits for the old value
+      self.zeroLatencyDestNotRead = zeroLatencyDestNotRead
+      # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
+      # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
+      self.wbMaxOvertakes = wbMaxOvertakes
+      # fastAddBypassDelay: if True, a consumer that is not a fast FP add/sub gets all of its inputs that many cycles later when any of its
+      # register inputs was written by one (also if that value has been ready for long); if False, only the input that the add/sub wrote is late
+      self.fastAddDelaysAllInputs = fastAddDelaysAllInputs
+      # if > 0: a shift or rotate that reads a register whose value was computed by the renamer (see foldedShiftDelay) occupies its port for this
+      # many cycles
+      self.foldedShiftPortCycles = foldedShiftPortCycles
+      # if > 0: an unlaminated uop (one entry of the instruction queue, several issue slots) can only be issued if it is one of the first this many
+      # entries that are issued in the cycle; otherwise it starts the next issue group
+      self.unlaminatedStartEntries = unlaminatedStartEntries
+      # if > 0: 256-bit operations share a budget per cycle with loads and stores. Each cycle adds vecMemBudget to each of two accounts (which
+      # hold at most vecMemBudgetCap); a uop that needs an account is only dispatched while it is above 0, and its weight is subtracted (the
+      # account may become negative). First account: a load or store-data uop takes its weight in vecMemWeights (256-bit load, narrower load,
+      # 256-bit store, narrower store) but does not wait; a 256-bit operation of the class isBudgetVecOp (uiCA.py) takes 100 and waits. Second
+      # account: 256-bit loads and store-data uops take memBudgetWeights (load, store) and wait.
+      self.vecMemBudget = vecMemBudget
+      self.vecMemBudgetCap = vecMemBudgetCap
+      self.vecMemWeights = vecMemWeights
+      self.memBudgetWeights = memBudgetWeights
+      # if set (with takenBranchPort): when two iterations of a loop are issued in the same cycle, the uop of the second branch uses this port
+      # if fewer uops wait for it than for takenBranchPort
+      self.secondTakenBranchPort = secondTakenBranchPort
+      # if True, two stores through registers whose abstract values differ only by renamer-known offsets (e.g. an index advanced by a folded add)
+      # count as one line for pairing (ports 4 and 9) when their effective displacements are less than 64 bytes apart
+      self.storePairFoldedOffsets = storePairFoldedOffsets
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -849,3 +882,49 @@ MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
 MicroArchConfigs['ADL-E'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-E'].memRenamingAddressForms = 'noIndexedRMW'
+# POPCNT, LZCNT and TZCNT do not read their destination (perf, Core i7-12650H, 32- and 64-bit registers, register and memory source: four adds to
+# r8 followed by 'popcnt r8, r14' take 1.4-1.5 cycles per iteration on a P-core and 1.8-1.9 on an E-core; 5.0 if it waited for r8, as BSF does)
+MicroArchConfigs['ADL-P'].zeroLatencyDestNotRead = True
+MicroArchConfigs['ADL-E'].zeroLatencyDestNotRead = True
+# Three independent popcnt and eight lea per iteration run at 3.00 cycles, port 1 executes only the popcnt. Without a limit, one lea on port 1
+# starves until it blocks the reorder buffer (predicted: 3.67). The probes are reproduced by every limit from 2 to 32 cycles.
+MicroArchConfigs['ADL-P'].wbMaxOvertakes = 16
+# One additional cycle between an AES round and another vector operation, in both directions (perf, Core i7-12650H P-core: aesenc + pxor, paddd,
+# shufps or andps in a chain 6.0 cycles per pair, aesenc alone 3.0)
+MicroArchConfigs['ADL-P'].aesBypassDelay = 1
+# fastAddBypassDelay applies to all inputs of the consumer (perf, Core i7-12650H P-core: a chain of eight mulps, maxps or shufps whose second
+# operand was written once by an addps, up to 200 instructions earlier or before the loop, takes one cycle more per link: 40.0 instead of 32.0)
+MicroArchConfigs['ADL-P'].fastAddDelaysAllInputs = True
+# A shift of a renamer-computed value keeps its port busy for two cycles (perf, Core i7-12650H P-core: K pairs of lea or add with an immediate and
+# shr or shrx of the result, with the loop branch: K + 0.5 cycles per iteration for K = 1 to 6; one uop per shift)
+MicroArchConfigs['ADL-P'].foldedShiftPortCycles = 2
+# An unlaminated uop is one of the first three queue entries of its issue group (perf, Core i7-12650H P-core: loops of nops with one to four
+# 'cmp byte ptr [rdi+r13], 1' or 'vpaddb xmm, xmm, [rdi+r13]' at regular and random positions, 58 of 62 within 3 %; counting slots: 54)
+MicroArchConfigs['ADL-P'].unlaminatedStartEntries = 3
+# 1-cycle 256-bit operations, loads and stores together reach about 3.27 per cycle (perf, Core i7-12650H P-core: K independent vpaddq ymm and L
+# loads of 32 bytes: 6.05 cycles for K = 12, L = 8, 7.35 for L = 12; the ports would allow 4.0; 256-bit loads and stores alone: L + 1.2 S per
+# 3.27). Multiplies, FP additions, conversions, xmm operations and general-purpose instructions do not take part; loads narrower than 32 bytes
+# weigh about half. Not reproduced: 3-cycle operations in the mix relax the limit, some shuffles count. uops.info's ADL-P has a weaker limit
+# (vpaddb ymm, ymm, m256: 0.40 cycles; here 0.61), so it may depend on the processor or its microcode.
+MicroArchConfigs['ADL-P'].vecMemBudget = 327
+MicroArchConfigs['ADL-P'].vecMemBudgetCap = 500
+MicroArchConfigs['ADL-P'].vecMemWeights = (100, 50, 65, 40)
+MicroArchConfigs['ADL-P'].memBudgetWeights = (100, 120)
+# Two taken loop branches per cycle, on ports 6 and 0 (perf, Core i7-12650H P-core: a loop of 3 fused uops 0.56 cycles per iteration, model without
+# this 1.00; one of 2 fused uops 0.50, model with this 0.67); the loop buffer holds 9 copies of a loop of up to 8 uops
+MicroArchConfigs['ADL-P'].secondTakenBranchPort = '0'
+MicroArchConfigs['ADL-P'].LSDUnrolling = {**MicroArchConfigs['ADL-P'].LSDUnrolling, **{n: 9 for n in range(1, 9)}}
+# Stores of consecutive iterations through a folded index or pointer pair on ports 4 and 9 (perf, Core i7-12650H P-core: one load and store
+# of 32 bytes per iteration with 'add rax, 32' 0.67 to 0.74 cycles, 1.00 without this; three stores of 8 bytes 1.63, 2.00 without, 1.50 with)
+MicroArchConfigs['ADL-P'].storePairFoldedOffsets = True
+# Loops that do not fit in the uop cache (perf, Core i7-12650H P-core). The decoders get 32-byte blocks, 8 instructions per cycle: bodies of NOPs of 2
+# to 8 bytes that run from the decoders within 7 % (a width of 6: up to 83 % too slow); any instruction queue of 35 or more entries gives the same.
+# Capacity: the rule of the Ice Lake work with 7 entries (of 6 uops) per set and 1 that stays, chosen on 64 random bodies of 1.5 to 20 KiB; on 64 new
+# ones 56 within 5 % (36 without). Not modeled: bodies of about 20 instructions per 64 bytes partly use the decoders from 1.5 KiB on; bodies of 800 to
+# 2,000 uops can run in either state, which differs between processes.
+MicroArchConfigs['ADL-P'].preDecodeBlockSize = 32
+MicroArchConfigs['ADL-P'].preDecodeWidth = 8
+MicroArchConfigs['ADL-P'].IQWidth = 70
+MicroArchConfigs['ADL-P'].DSBSets = 64
+MicroArchConfigs['ADL-P'].DSBSetWays = 7
+MicroArchConfigs['ADL-P'].DSBSetRetain = 1

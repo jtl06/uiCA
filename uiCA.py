@@ -282,6 +282,7 @@ class Renamer:
       self.renamerActiveCycle += 1
 
       renamerUops = []
+      nEntries = 0 # entries of the IDQ that are issued in this cycle
       while self.IDQ:
          lamUop = self.IDQ[0]
 
@@ -303,6 +304,9 @@ class Renamer:
          fusedUops = lamUop.getFusedUops()
          if len(renamerUops) + len(fusedUops) > self.uArchConfig.issueWidth:
             break
+         if self.uArchConfig.unlaminatedStartEntries and (len(fusedUops) > 1) and (nEntries >= self.uArchConfig.unlaminatedStartEntries):
+            break # MicroArchConfig.unlaminatedStartEntries
+         nEntries += 1
          renamerUops.extend(fusedUops)
          self.IDQ.popleft()
 
@@ -880,13 +884,15 @@ class FrontEnd:
                   instrI.source = 'MITE'
                if self.uArchConfig.DSBBlockSize == 32:
                   B16Blocks = split32ByteBlockTo16ByteBlocks(block)
+               elif self.uArchConfig.preDecodeBlockSize == 32:
+                  B16Blocks = split64ByteBlockTo32ByteBlocks(block) # the predecoder gets 32-byte blocks
                else:
                   B16Blocks = split64ByteBlockTo16ByteBlocks(block)
                for B16Block in B16Blocks:
                   if not B16Block: continue
                   self.preDecoder.B16BlockQueue.append(deque(B16Block))
                   lastInstrI = B16Block[-1]
-                  if lastInstrI.instr.isBranchInstr and (lastInstrI.address % 16) + (len(lastInstrI.instr.opcode) // 2) > 16:
+                  if lastInstrI.instr.isBranchInstr and instrInstanceCrossesPredecBlockBoundary(lastInstrI, self.uArchConfig.preDecodeBlockSize):
                      # branch instr. ends in next block
                      self.preDecoder.B16BlockQueue.append(deque())
 
@@ -1101,11 +1107,9 @@ class PreDecoder:
                self.partialInstrI = None
 
             if not self.curBlock:
-               if len(self.B16BlockQueue) < self.uArchConfig.preDecodeBlockSize // 16:
+               if not self.B16BlockQueue:
                   return
-               self.curBlock = deque()
-               for _ in range(self.uArchConfig.preDecodeBlockSize // 16):
-                  self.curBlock.extend(self.B16BlockQueue.popleft())
+               self.curBlock = self.B16BlockQueue.popleft()
                self.stalled = max(0, sum(3 for ii in self.curBlock if ii.instr.lcpStall) - max(0, self.nonStalledPredecCyclesForCurBlock - 1))
                self.nonStalledPredecCyclesForCurBlock = 0
 
@@ -1117,8 +1121,8 @@ class PreDecoder:
             if len(self.curBlock) == 1:
                instrI = self.curBlock[0]
                if instrInstanceCrossesPredecBlockBoundary(instrI, self.uArchConfig.preDecodeBlockSize):
-                  offsetOfNominalOpcode = (instrI.address % 16) + instrI.instr.posNominalOpcode
-                  if (len(self.preDecQueue) < self.uArchConfig.preDecodeWidth) or (offsetOfNominalOpcode >= 16):
+                  offsetOfNominalOpcode = (instrI.address % self.uArchConfig.preDecodeBlockSize) + instrI.instr.posNominalOpcode
+                  if (len(self.preDecQueue) < self.uArchConfig.preDecodeWidth) or (offsetOfNominalOpcode >= self.uArchConfig.preDecodeBlockSize):
                      self.partialInstrI = instrI
                      self.curBlock.popleft()
 
@@ -1219,6 +1223,31 @@ class ReorderBuffer:
                uop.executed = clock
 
 
+def sameLineFoldedOffsets(addr1, addr2):
+   # MicroArchConfig.storePairFoldedOffsets: addresses (base, index, scale, disp) with abstract register values (base, offset)
+   if ((addr1[0] is None) != (addr2[0] is None)) or ((addr1[1] is None) != (addr2[1] is None)) or (addr1[2] != addr2[2]):
+      return False
+   if (addr1[0] is not None) and (addr1[0].base != addr2[0].base):
+      return False
+   if (addr1[1] is not None) and (addr1[1].base != addr2[1].base):
+      return False
+   def eff(a):
+      return (a[3] or 0) + (a[0].offset if a[0] is not None else 0) + (a[1].offset * (a[2] or 1) if a[1] is not None else 0)
+   return abs(eff(addr1) - eff(addr2)) < 64
+
+
+# 256-bit operations that take part in MicroArchConfig.vecMemBudget: uops on ports 0, 1 and 5 with a latency of 1; tests and moves of masks to
+# general-purpose registers; and single-source operations with a latency of 1 whose memory form has only an upper bound in the data
+BUDGET_OP_RE = re.compile(r'V(PABS[BWD]|PSHUF(D|HW|LW)|PERMILP[SD]|MOVS[HL]DUP|MOVDDUP|PTEST|TESTP[SD]|PMOVMSKB|MOVMSKP[SD])[ _]')
+
+def isBudgetVecOp(prop):
+   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop or prop.divCycles or ('YMM' not in prop.instr.instrStr):
+      return False
+   if (not prop.possiblePorts) or any((p not in ('0', '1', '5')) for p in prop.possiblePorts):
+      return False
+   return (max(prop.latencies.values(), default=1) <= 1) or (BUDGET_OP_RE.match(prop.instr.instrStr) is not None)
+
+
 class Scheduler:
    def __init__(self, uArchConfig: MicroArchConfig):
       self.uArchConfig = uArchConfig
@@ -1252,7 +1281,10 @@ class Scheduler:
       self.wbTaken = {p: dict() for p in uArchConfig.wbConflictPorts} # MicroArchConfig.wbConflictPorts: result cycles taken per port
       self.wbFmaOnly = uArchConfig.wbFmaOnly # MicroArchConfig.wbFmaOnly: only results of FMA and non-FMA uops conflict
       self.wbLatClasses = uArchConfig.wbLatClasses
+      self.wbWaits = {} # MicroArchConfig.wbMaxOvertakes: ready uop -> number of cycles in which its result cycle was taken
       self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
+      self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
+      self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -1281,6 +1313,27 @@ class Scheduler:
       self.processPendingFences(clock)
       self.updateBlockedResources()
 
+   def getBudgetCosts(self, prop):
+      # MicroArchConfig.vecMemBudget
+      costs = self.budgetCosts.get(prop)
+      if costs is None:
+         w = self.uArchConfig.vecMemWeights
+         wide = 'M256' in prop.instr.instrStr
+         if prop.isLoadUop:
+            costs = (w[0], self.uArchConfig.memBudgetWeights[0], 1) if wide else (w[1], 0, None)
+         elif prop.isStoreDataUop:
+            costs = (w[2], self.uArchConfig.memBudgetWeights[1], 1) if wide else (w[3], 0, None)
+         elif isBudgetVecOp(prop):
+            costs = (100, 0, 0)
+         else:
+            costs = (0, 0, None)
+         self.budgetCosts[prop] = costs
+      return costs
+
+   def mayDispatch(self, uop):
+      account = self.getBudgetCosts(uop.prop)[2]
+      return (account is None) or (self.budgets[account] > 0)
+
    def dispatchUops(self, clock):
       applicablePorts = self.allPortsList[:]
 
@@ -1291,8 +1344,12 @@ class Scheduler:
          addr4 = uop4.storeBufferEntry.abstractAddress
          addr9 = uop9.storeBufferEntry.abstractAddress
          # (an address without a displacement, e.g. the stack slot of PUSH m, has the displacement None: 0)
-         if addr4 and addr9 and ((addr4[0] != addr9[0]) or (addr4[1] != addr9[1]) or (addr4[2] != addr9[2])
-                                 or (abs((addr4[3] or 0) - (addr9[3] or 0)) >= 64)):
+         if self.uArchConfig.storePairFoldedOffsets:
+            differentLines = addr4 and addr9 and (not sameLineFoldedOffsets(addr4, addr9))
+         else:
+            differentLines = addr4 and addr9 and ((addr4[0] != addr9[0]) or (addr4[1] != addr9[1]) or (addr4[2] != addr9[2])
+                                                  or (abs((addr4[3] or 0) - (addr9[3] or 0)) >= 64))
+         if differentLines:
             if uop4.idx <= uop9.idx:
                applicablePorts.remove('9')
             else:
@@ -1303,6 +1360,12 @@ class Scheduler:
          uop3 = self.readyQueue['3'][0][1]
          if uop2.prop.isLoadUop and uop3.prop.isLoadUop and (('M256' in uop2.instrI.instr.instrStr) or ('M256' in uop3.instrI.instr.instrStr)):
             applicablePorts.remove('3' if uop2.idx < uop3.idx else '2')
+
+      vecMemBudget = self.uArchConfig.vecMemBudget
+      if vecMemBudget:
+         self.budgets = [min(b + vecMemBudget, self.uArchConfig.vecMemBudgetCap) for b in self.budgets]
+         # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
+         applicablePorts.sort(key=lambda p: (p in ('0', '1', '5'), self.readyQueue[p][0][0] if self.readyQueue[p] else 0))
 
       uopsDispatched = []
       for port in applicablePorts:
@@ -1320,6 +1383,8 @@ class Scheduler:
             taken = self.wbTaken[port]
             uop = None
             for e in sorted(queue):
+               if vecMemBudget and not self.mayDispatch(e[1]):
+                  continue
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
                if self.wbGprOnly: # MicroArchConfig.wbGprOnly: the cycle in which the general-purpose register result is written
@@ -1333,12 +1398,30 @@ class Scheduler:
                   if wbCycle is not None:
                      taken.setdefault(wbCycle, set()).add(cls)
                   break
+               if self.uArchConfig.wbMaxOvertakes is not None:
+                  # MicroArchConfig.wbMaxOvertakes: cycles in which the uop waited for a free result cycle
+                  self.wbWaits[e[1]] = self.wbWaits.get(e[1], 0) + 1
+                  if self.wbWaits[e[1]] > self.uArchConfig.wbMaxOvertakes:
+                     break
             if clock % 64 == 0:
                for c in [c for c in taken if c < clock]: del taken[c]
             if uop is None:
                continue
+            self.wbWaits.pop(uop, None)
+         elif vecMemBudget and not self.mayDispatch(queue[0][1]):
+            # the oldest ready uop that does not wait for the account
+            e = min((e for e in queue if self.mayDispatch(e[1])), default=None)
+            if e is None:
+               continue
+            uop = e[1]
+            queue.remove(e); heapify(queue)
          else:
             uop = heappop(queue)[1]
+
+         if vecMemBudget:
+            c0, c1, _ = self.getBudgetCosts(uop.prop)
+            self.budgets[0] -= c0
+            self.budgets[1] -= c1
 
          uop.dispatched = clock
          self.uops.remove(uop)
@@ -1355,6 +1438,8 @@ class Scheduler:
          if uop.prop.isLoadUop and splitPattern and splitPattern[uop.instrI.rnd % len(splitPattern)]:
             # a load that crosses a 64-byte line (see MicroArchConfig.splitLoadCycles)
             self.blockedResources['port' + port] = self.uArchConfig.splitLoadCycles
+         if self.uArchConfig.foldedShiftPortCycles and uop.foldedInputs:
+            self.blockedResources['port' + port] = self.uArchConfig.foldedShiftPortCycles
          if self.uArchConfig.slow256BitMemAcc and (port == '4') and ('M256' in uop.instrI.instr.instrStr):
             self.blockedResources['port' + port] = 2
 
@@ -1464,12 +1549,17 @@ class Scheduler:
    def addNewUops(self, clock, newUops):
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
+      nTakenBranches = 0
       for issueSlot, fusedUop in enumerate(newUops):
          for uop in fusedUop.getUnfusedUops():
             if (not uop.prop.possiblePorts) or uop.eliminated:
                continue
             if len(uop.prop.possiblePorts) == 1:
                port = uop.prop.possiblePorts[0]
+               if self.uArchConfig.secondTakenBranchPort and getattr(uop.prop.instr, 'isTakenBranchUopInstr', False):
+                  if (nTakenBranches % 2 == 1) and (self.portUsage[self.uArchConfig.secondTakenBranchPort] < self.portUsage[port]):
+                     port = self.uArchConfig.secondTakenBranchPort # MicroArchConfig.secondTakenBranchPort
+                  nTakenBranches += 1
             elif self.uArchConfig.simplePortAssignment:
                port = random.choice(uop.prop.possiblePorts)
             elif self.uArchConfig.isAMD or (self.uArchConfig.portAssignment == 'leastLoaded'):
@@ -1576,6 +1666,7 @@ class Scheduler:
 
    def getReadyForDispatchCycle(self, clock, uop):
       opReadyCycle = -1
+      fastAddInput = False # MicroArchConfig.fastAddDelaysAllInputs
       for inpIdx, renInpOp in enumerate(uop.renamedInputOperands):
          r = renInpOp.getReadyCycle()
          if r is None:
@@ -1612,9 +1703,14 @@ class Scheduler:
             r += self.uArchConfig.aesBypassDelay
          if (self.uArchConfig.fastAddBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
                and (not uop.prop.isStoreDataUop) and isFastAdd(renInpOp.uop.prop.instr.instrStr) and not isFastAdd(uop.prop.instr.instrStr)):
-            r += self.uArchConfig.fastAddBypassDelay
+            if self.uArchConfig.fastAddDelaysAllInputs:
+               fastAddInput = True
+            else:
+               r += self.uArchConfig.fastAddBypassDelay
          if r > opReadyCycle:
             opReadyCycle = r
+      if fastAddInput:
+         opReadyCycle += self.uArchConfig.fastAddBypassDelay
 
       readyCycle = opReadyCycle
       if opReadyCycle < uop.fusedUop.issued + self.uArchConfig.issueDispatchDelay:
