@@ -187,7 +187,7 @@ def affineDelta(instr, reg):
 
 def registerVersions(instructions):
    # The values of the general-purpose registers in one iteration, relative to their values at its start, as (version, offset): adding an
-   # immediate (ADD, SUB, INC, DEC) changes the offset, any other write gives a new version (an unknown value). Returns the state before each
+   # immediate (ADD, SUB, INC, DEC; RSP: also PUSH, POP, CALL, RET) changes the offset, any other write gives a new version (an unknown value). Returns the state before each
    # instruction (dicts: canonical register -> (version, offset); missing: (0, 0)) and the state at the end of the iteration.
    state = {}
    before = []
@@ -205,6 +205,9 @@ def registerVersions(instructions):
          else:
             nVersions += 1
             state[reg] = (nVersions, 0)
+      if instr.implicitRSPChange:
+         v, o = state.get('RSP', (0, 0))
+         state['RSP'] = (v, o + instr.implicitRSPChange)
    return before, state
 
 def addressLineKey(memAddr, regState):
@@ -217,8 +220,10 @@ def addressLineKey(memAddr, regState):
 def bankLimitedLoads(instructions, uArchConfig):
    # MicroArchConfig.loadBanks: the instructions with a load whose bank is read by more than two thirds of the loads of the loop. A load has a fixed bank
    # if its address registers are only changed by adding immediates (also LEA with the register as base) and its address moves by a multiple of 64 per
-   # iteration. Prefetches count as loads, but read no bank, and so do loads that memory renaming serves (from a store of a general-purpose register to
-   # the same address that is at least as wide, without index registers).
+   # iteration. The vector index of a gather, which is one load, counts as 0. The store of a PUSH, CALL or POP has the address after the change of RSP.
+   # Prefetches count as loads, but read no bank, and so do loads that memory renaming serves: without an index register, and with a store of a
+   # general-purpose register to the same registers and offset that is at least as wide, earlier in the iteration or, if the address does not change,
+   # anywhere in the loop.
    def delta(instr, reg):
       if instr.instrStr.startswith('LEA') and instr.agenOperands:
          a = instr.agenOperands[0].memAddr
@@ -238,37 +243,30 @@ def bankLimitedLoads(instructions, uArchConfig):
       if instr.implicitRSPChange and (offsets.get('RSP', 0) is not None):
          offsets['RSP'] = offsets.get('RSP', 0) + instr.implicitRSPChange
 
-   def position(n, memAddr):
+   def position(n, memAddr, isStore=False):
       # (offset, change per iteration), None if unknown
       offset, step = memAddr.get('disp') or 0, 0
+      if isStore and (memAddr.get('base') == 'RSP'):
+         offset += instructions[n].implicitRSPChange
       if memAddr.get('base') == 'RIP':
          return offset + instructions[n].endAddress, 0
       for r, scale in ((memAddr.get('base'), 1), (memAddr.get('index'), memAddr.get('scale') or 1)):
-         if r:
+         if r and ('MM' not in r):
             if (getCanonicalReg(r) not in GPRegs) or (offsets.get(getCanonicalReg(r), 0) is None):
-               return None # (also the vector index of a gather)
+               return None
             offset += scale * (before[n].get(getCanonicalReg(r)) or 0)
             step += scale * offsets.get(getCanonicalReg(r), 0)
       return offset, step
 
-   stores = [(n, instr, memOp.memAddr, position(n, memOp.memAddr)) for n, instr in enumerate(instructions) for memOp in instr.outputMemOperands]
+   stores = [(n, instr, memOp.memAddr, position(n, memOp.memAddr, True)) for n, instr in enumerate(instructions) for memOp in instr.outputMemOperands]
    def isRenamed(n, instr, memAddr, pos):
       if memAddr.get('index') or (not instr.memRenaming):
          return False
-      best = None # the last store to the address before the load
-      for ns, store, storeAddr, storePos in stores:
-         if (storePos is None) or storeAddr.get('index') or (storeAddr.get('base') != memAddr.get('base')):
-            continue
-         sameIteration = (ns < n) and (storePos[0] == pos[0])
-         lastIteration = (ns >= n) and (storePos[0] - storePos[1] == pos[0])
-         if (sameIteration or lastIteration) and ((best is None) or ((sameIteration, ns) > best[:2])):
-            best = (sameIteration, ns, store)
-      if best is None:
-         return False
-      store = best[2]
-      if any(('MM' in op.reg) for op in store.inputRegOperands) or store.instrStr.startswith('CALL') or (store.instrStr.startswith('MOV') and (store.immediate is not None)):
-         return False
-      return (accessWidth(instr) or 32) <= (accessWidth(store) or 0)
+      return any((storePos is not None) and (not storeAddr.get('index')) and (storeAddr.get('base') == memAddr.get('base')) and (storePos[0] == pos[0])
+                 and ((ns < n) or (pos[1] == 0)) and ((accessWidth(instr) or 32) <= (accessWidth(store) or 0))
+                 and (not any(('MM' in op.reg) for op in store.inputRegOperands)) and (not store.instrStr.startswith('CALL'))
+                 and not (store.instrStr.startswith('MOV') and (store.immediate is not None))
+                 for ns, store, storeAddr, storePos in stores)
 
    nLoads = 0
    banks = {} # bank -> loads that always read it
