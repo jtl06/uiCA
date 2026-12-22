@@ -353,7 +353,8 @@ class MicroArchConfig:
       self.storeForwardEarly = False
       # no load gets its value at rename from a store whose instruction has a vector register operand
       self.memRenamingNotFromVector = False
-      # implicit changes of RSP (PUSH, POP) and writes of AH, BH, CH, DH do not keep a loop out of the loop stream detector
+      # implicit changes of RSP (PUSH, POP) and writes of AH, BH, CH, DH do not keep a loop out of the loop stream detector (which delivers no stack
+      # synchronization uops)
       self.lsdStackAndHigh8 = False
       # once the microcode sequencer has delivered a uop, the uop cache does not go on to another block in the cycle in which it delivers the end of the
       # loop

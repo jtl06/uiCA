@@ -1231,9 +1231,7 @@ class FrontEnd:
       self.allGeneratedInstrInstances.extend(cacheBlock)
       if self.uopSource == 'LSD':
          for instrI in cacheBlock:
-            for lamUop in instrI.uops:
-               self.addStackSyncUop(None, lamUop.getUnfusedUops()[0])
-               self.IDQ.append(lamUop)
+            self.IDQ.extend(instrI.uops)
             instrI.source = 'LSD'
             for uop in instrI.uops:
                uop.uopSource = 'LSD'
