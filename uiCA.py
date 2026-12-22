@@ -1819,7 +1819,7 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
                   latDict = {pseudoOp: (latLevel - minLatLevel)}
                   nonMemUopProps.appendleft(UopProperties(instr, pc, latClass, [pseudoOp], latDict))
                else:
-                  nonMemUopProps.append(UopProperties(instr, pc, nonMemInputOperands, [], {}))
+                  nonMemUopProps.append(UopProperties(instr, pc, [] if instr.extraUops == 'mul' else nonMemInputOperands, [], {}))
 
             for latLevel in remainingLatClassLevels:
                nonMemUopProps[-1].inputOperands.extend(latClasses[latLevel])
