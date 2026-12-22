@@ -642,6 +642,9 @@ class Renamer:
                            uop.memRenamingBlocked = True
                      if self.uArchConfig.storeForwardFailCommit and self.canonicalAddr and key is not None:
                         self.findBlockingStore(uop, sbe)
+                        if isAppend and uop.forwardFails and (uop.storeBufferEntry is sbe):
+                           uop.waitStore = sbe
+                           uop.failSerial = None
 
                   prop = uop.prop
                   if prop.renameKeys is None:

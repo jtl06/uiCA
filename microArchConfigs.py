@@ -1123,5 +1123,7 @@ MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183
 # One cycle between multipliers and 1-cycle units (perf, Core i7-12650H P-core, round 17: per round 'mul, shift, mul' +2 cycles, 'mul, paddd' +1.4;
 # fresh chains within 5 %: 2 -> 89 of 89)
 MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
+# Loops that append with a data-dependent step read what they wrote last (perf, Core i7-12650H P-core, round 17; mean error of 52 loops 76 -> 14 %)
+MicroArchConfigs['ADL-P'].storeForwardAppend = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
