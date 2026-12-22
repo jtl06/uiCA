@@ -1149,5 +1149,7 @@ MicroArchConfigs['ADL-P'].internalUopAllocatesReg = True
 MicroArchConfigs['ADL-P'].vecRegFileSize = 292
 # Port 1 writes the first of two results (MUL, MULX) at its own time
 MicroArchConfigs['ADL-P'].wbFirstResult = True
+# storeForwardFailCommit has taken the place of the interval between failing loads
+MicroArchConfigs['ADL-P'].storeForwardFailInterval = 0
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
