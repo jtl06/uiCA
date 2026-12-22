@@ -1720,6 +1720,15 @@ def getStoreBudgetCost(prop, weights):
       return (0, False) if (lat <= 1) else (weights[8 if (lat <= 3) else 9], True)
    return (weights[4 if (lat <= 1) else 5 if (lat <= 3) else 6], True)
 
+def isFMAUnitUop(prop):
+   # MicroArchConfig.fmaUnitBudget
+   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop or prop.divCycles or (not prop.possiblePorts):
+      return False
+   name = vecInstrName(prop.instr.instrStr)
+   if (name is None) or name.startswith(('UCOMIS', 'COMIS')):
+      return False
+   return name.startswith('PCLMUL') or (('0' in prop.possiblePorts) and (vecInstrClass(prop.instr.instrStr) in ('fpAddMul', 'fpOther', 'intMul', 'aes')))
+
 def isLoopBranchUop(prop):
    # MicroArchConfig.wbNoLoopBranch: the uop with the branch at the end of the loop, possibly fused with a compare or an ALU operation
    instr = prop.instr
@@ -1775,6 +1784,8 @@ class Scheduler:
       self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
       self.storeBudget = 0 # MicroArchConfig.vecStoreBudget: the account
       self.useStoreBudget = False # set in runSimulation if the loop has a store
+      self.fmaBudget = 0 # MicroArchConfig.fmaUnitBudget: the account
+      self.fmaUnitUops = {} # properties of a uop -> isFMAUnitUop
       self.storeBudgetCosts = {} # properties of a uop -> getStoreBudgetCost
       self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
@@ -1907,6 +1918,12 @@ class Scheduler:
          cost = self.storeBudgetCosts[prop] = getStoreBudgetCost(prop, self.uArchConfig.vecStoreBudget)
       return cost
 
+   def usesFMAUnit(self, prop):
+      res = self.fmaUnitUops.get(prop)
+      if res is None:
+         res = self.fmaUnitUops[prop] = isFMAUnitUop(prop)
+      return res
+
    def mayDispatch(self, uop):
       if self.useStoreBudget and (self.storeBudget <= 0) and self.getStoreBudgetCost(uop.prop)[1]:
          return False
@@ -1942,6 +1959,10 @@ class Scheduler:
          # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
          applicablePorts.sort(key=lambda p: (p in ('0', '1', '5'), self.readyQueue[p][0][0] if self.readyQueue[p] else 0))
 
+      fmaUnitBudget = self.uArchConfig.fmaUnitBudget
+      if fmaUnitBudget:
+         self.fmaBudget = min(self.fmaBudget + fmaUnitBudget[0], fmaUnitBudget[1])
+
       gprReadsLeft = self.uArchConfig.gprReadPorts
       if gprReadsLeft and not vecMemBudget:
          # MicroArchConfig.gprReadPorts: ALU ports first, then load, store-data and store-address ports (with vecMemBudget: in its order)
@@ -1974,6 +1995,8 @@ class Scheduler:
             uop = None
             for e in sorted(queue):
                if vecMemBudget and not self.mayDispatch(e[1]):
+                  continue
+               if fmaUnitBudget and (self.fmaBudget < fmaUnitBudget[2]) and self.usesFMAUnit(e[1].prop):
                   continue
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
@@ -2018,6 +2041,9 @@ class Scheduler:
             self.budgets[1] -= c1
          if self.useStoreBudget:
             self.storeBudget -= self.getStoreBudgetCost(uop.prop)[0]
+
+         if fmaUnitBudget and (uop.prop.isLoadUop or uop.prop.isStoreDataUop or self.usesFMAUnit(uop.prop)):
+            self.fmaBudget -= fmaUnitBudget[2]
 
          uop.dispatched = clock
          self.uops.remove(uop)

@@ -397,6 +397,10 @@ class MicroArchConfig:
       self.retireDelay = 0
       # with wbConflictPorts: the uop with the branch that closes the loop neither needs nor takes a result cycle
       self.wbNoLoopBranch = False
+      # (a, m, w): loads, stores and the uops of the multiply-add unit share an account. Each cycle adds a (up to m); each dispatched load, store-data or
+      # multiply-add uop (isFMAUnitUop in uiCA.py) takes w; only the last kind waits until the account holds w, and younger uops of its port may
+      # overtake it
+      self.fmaUnitBudget = None
 
    @property
    def rmwForwardDelay(self):
@@ -1222,3 +1226,6 @@ MicroArchConfigs['ICX'].vecRegFreeDelay = 7
 MicroArchConfigs['ICX'].wbConflictPorts = '015'
 MicroArchConfigs['ICX'].wbMaxOvertakes = 71
 MicroArchConfigs['ICX'].wbNoLoopBranch = True
+
+# Loads, stores and uops of the multiply-add unit: at most 4.5 per cycle in the long run. A fit; the mechanism is not known.
+MicroArchConfigs['ICX'].fmaUnitBudget = (9, 300, 2)
