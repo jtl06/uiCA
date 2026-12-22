@@ -181,6 +181,9 @@ INSTR_CORRECTIONS = {
       # back 5.00 (3), all widths. Chains give only sums; KMOVQ to a register conflicts neither with VMOVD nor with VMOVMSKPS (3 in the data) for
       # its result cycle, so it has their latency, KMOVQ into the mask keeps its 1 cycle, and KORTEST and KTEST follow from the sums.
       'KMOVQ (R64, K)': {'lat': {('REG1', 'REG0'): 3}},
+      # perf, Xeon Gold 6314U (round 17): 64-bit divides take 14 cycles from RDX to RAX (RKL data: 18)
+      **{'%s (R64)' % i: {'lat': {('REG2', 'REG1'): 14}} for i in ('DIV', 'IDIV')},
+      **{'%s (M64)' % i: {'lat': {('REG1', 'REG0'): 14}} for i in ('DIV', 'IDIV')},
       # perf, Xeon Gold 6314U (round 17): KMOVB, KMOVW and KMOVD to a mask register take 1 cycle, as KMOVQ (RKL data: 3)
       **{'KMOV%s (K, R32)' % w: {'lat': {('REG1', 'REG0'): 1}} for w in 'BWD'},
       **{'%s%s (K, K)' % (i, w): {'lat': {('REG0', 'REG2'): 3, ('REG1', 'REG2'): 3}} for i in ('KORTEST', 'KTEST') for w in 'BWDQ'},
