@@ -2170,6 +2170,8 @@ def opCacheMissPoints(instrInstances, uArchConfig: MicroArchConfig):
          curSlots = curFields = 0
       curSlots += slots
       curFields += fields
+      if instrI.instr.microcodeDispatch: # it ends its entry
+         curSlots = uArchConfig.opCacheEntryOps + 1
 
    if max(Counter(s for s, _ in entries).values()) <= uArchConfig.opCacheWays:
       return []
