@@ -298,6 +298,11 @@ class MicroArchConfig:
       self.portRankWindow = 0
       # with portRankWindow: eliminated moves, zero idioms and additions computed by the renamer count as uops with the ports they would have
       self.portRankEliminated = False
+      # with vecRegFileSize: the load of a load-op instruction with a vector register operand that is issued on its own (not micro-fused with the
+      # operation) takes a vector register for the loaded value
+      self.splitLoadAllocatesReg = False
+      # with vecRegFileSize: so does each uop of such an instruction that is neither load nor store and passes its result only to other uops of it
+      self.internalUopAllocatesReg = False
 
    @property
    def rmwForwardDelay(self):
@@ -1002,3 +1007,10 @@ MicroArchConfigs['ADL-P'].DSBSetRetain = 1
 MicroArchConfigs['ICX'].portRankWindow = 2
 MicroArchConfigs['ADL-P'].portRankWindow = 2
 MicroArchConfigs['ADL-P'].portRankEliminated = True
+# Every issued uop that produces a vector value takes a vector register, whether the program sees the value or not (perf, round 17: two divider chains
+# with K uops between them stop overlapping at K = 86 (ICX) and 142 (ADL-P) for AESENC from memory, 160 to 180 and 260 to 300 for the register form;
+# 45 other forms: within 5 % 22 -> 106 of 197 loops on ADL-P, 5 -> 212 of 305 on ICX). The loads of split load-ops on both; the uops between the
+# operations of an instruction on ICX (register forms, blind: 8 -> 75 of 117); on ADL-P they fit only with a larger register file.
+MicroArchConfigs['ICX'].splitLoadAllocatesReg = True
+MicroArchConfigs['ICX'].internalUopAllocatesReg = True
+MicroArchConfigs['ADL-P'].splitLoadAllocatesReg = True

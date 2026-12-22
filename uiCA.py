@@ -1275,6 +1275,8 @@ class ReorderBuffer:
                      v = 1
                   elif not r.startswith(('K', 'ST', 'TMM')) and r not in ('RFLAGS', 'RIP', 'MXCSR', 'X87CONTROL', 'X87STATUS', 'X87TAG'):
                      g = 1
+            if (not v) and self.takesInternalVecReg(fusedUop):
+               v = 1
             if v or g:
                self.regKinds[fusedUop] = (v, g)
                self.nVecRegs += v
@@ -1282,6 +1284,20 @@ class ReorderBuffer:
          for uop in fusedUop.getUnfusedUops():
             if (not uop.prop.possiblePorts) or uop.eliminated:
                uop.executed = clock
+
+   def takesInternalVecReg(self, fusedUop):
+      # MicroArchConfig.splitLoadAllocatesReg, internalUopAllocatesReg: a vector register for a value that only other uops of the instruction read
+      uops = fusedUop.getUnfusedUops()
+      if (self.uArchConfig.splitLoadAllocatesReg and (len(uops) == 1) and uops[0].prop.isLoadUop
+            and all(isinstance(op, PseudoOperand) for op in uops[0].prop.outputOperands) and hasVecRegOperand(uops[0].prop.instr)):
+         return True
+      return self.uArchConfig.internalUopAllocatesReg and any(
+         u.prop.possiblePorts and (not u.eliminated) and not (u.prop.isLoadUop or u.prop.isStoreAddressUop or u.prop.isStoreDataUop)
+         and all(isinstance(op, PseudoOperand) for op in u.prop.outputOperands) and hasVecRegOperand(u.prop.instr) for u in uops)
+
+
+def hasVecRegOperand(instr):
+   return any(('MM' in op.reg) for op in instr.inputRegOperands + instr.outputRegOperands + instr.memAddrOperands)
 
 
 def sameLineFoldedOffsets(addr1, addr2):
