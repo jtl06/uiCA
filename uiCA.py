@@ -1261,7 +1261,7 @@ class FrontEnd:
                      self.preDecoder.B16BlockQueue.append(deque())
 
    def addStackSyncUop(self, clock, uop):
-      if not uop.prop.isFirstUopOfInstr:
+      if (not uop.prop.isFirstUopOfInstr) or self.uArchConfig.noStackSyncUops:
          return
 
       instr = uop.prop.instr

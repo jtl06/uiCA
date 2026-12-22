@@ -263,6 +263,8 @@ class MicroArchConfig:
       # instruction). When it is delivered from the op cache, it takes one slot and ends its entry; microcodeOps does not apply to it. (Whether the loop
       # fits in the op cache is counted as if it were an ordinary instruction, see opCacheMissPoints in uiCA.py.)
       self.microcodeDispatch = microcodeDispatch
+      # if True, an instruction that uses RSP after a PUSH, POP, CALL or RET needs no stack-synchronization uop
+      self.noStackSyncUops = False
       # AMD: if True, every other instruction with more than microcodeOps macro-ops is treated in the same way, with D = macro-ops / microcodeWidth (rounded
       # up) and S = 0
       self.microcodeAlone = False
@@ -1075,6 +1077,9 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
+# perf, Ryzen 7 7735U (round 17, loops with PUSH and POP, and MOV, LEA, loads, stores or load-ops with RSP): they take what the same loops with R14 take
+# ('push r12; mov r9, rsp; pop r12; mov r8, rsp': 1.00 cycle per iteration, 2.00 with synchronization uops)
+MicroArchConfigs['ZEN3'].noStackSyncUops = True
 MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
 MicroArchConfigs['ADL-E'].memRenamingLatestStore = True
