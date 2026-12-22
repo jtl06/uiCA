@@ -1720,6 +1720,12 @@ def getStoreBudgetCost(prop, weights):
       return (0, False) if (lat <= 1) else (weights[8 if (lat <= 3) else 9], True)
    return (weights[4 if (lat <= 1) else 5 if (lat <= 3) else 6], True)
 
+def isLoopBranchUop(prop):
+   # MicroArchConfig.wbNoLoopBranch: the uop with the branch at the end of the loop, possibly fused with a compare or an ALU operation
+   instr = prop.instr
+   return (instr.isLastDecodedInstr() and (instr.isBranchInstr or instr.macroFusedWithNextInstr) and bool(prop.possiblePorts)
+           and all((p in ('0', '6')) for p in prop.possiblePorts))
+
 INT_DIVIDE_RE = re.compile(r'^I?DIV[ _]') # see MicroArchConfig.intDividerPort
 INT_DIVIDE_NARROW_RE = re.compile(r'[(, ](R8[lh]|[RM](8|16))[,)]')
 
@@ -1976,6 +1982,8 @@ class Scheduler:
                   if self.uArchConfig.wbFlags and not gl: # MicroArchConfig.wbFlags
                      gl = [l for o, l in lats.items() if isinstance(o, FlagOperand)]
                   wbCycle = (clock + (min(gl) if self.uArchConfig.wbFirstResult else max(gl))) if gl else None
+               if self.uArchConfig.wbNoLoopBranch and isLoopBranchUop(e[1].prop): # MicroArchConfig.wbNoLoopBranch
+                  wbCycle = None
                cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
                if self.wbLatClasses and not cls and wbCycle is not None and wbCycle > clock + 1: cls = 2 # MicroArchConfig.wbLatClasses
                if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):

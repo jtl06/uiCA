@@ -395,6 +395,8 @@ class MicroArchConfig:
       # if > 0: a fused uop retires only this many cycles later than its results allow; the stores are written to the cache as without this
       # (storeForwardFailCommit), and a serializing instruction does not wait for the retirement, only for the results
       self.retireDelay = 0
+      # with wbConflictPorts: the uop with the branch that closes the loop neither needs nor takes a result cycle
+      self.wbNoLoopBranch = False
 
    @property
    def rmwForwardDelay(self):
@@ -1214,3 +1216,9 @@ MicroArchConfigs['ICX'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 
 MicroArchConfigs['ICX'].retireDelay = 7
 MicroArchConfigs['ICX'].vecRegFileSize = 192
 MicroArchConfigs['ICX'].vecRegFreeDelay = 7
+
+# Write-back conflicts: a uop is overtaken in at most 71 cycles (measured); port 5 takes part (the high half of a 64-bit multiply is written there). That
+# the loop branch does not take part is a fit: it stands in for the choice of the branch's port.
+MicroArchConfigs['ICX'].wbConflictPorts = '015'
+MicroArchConfigs['ICX'].wbMaxOvertakes = 71
+MicroArchConfigs['ICX'].wbNoLoopBranch = True
