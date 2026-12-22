@@ -816,7 +816,8 @@ class Renamer:
 
    def findBlockingStore(self, uop, sbe):
       # MicroArchConfig.storeForwardFailCommit: sets uop.waitStore, uop.partialStore if the youngest store that wrote a byte of the load does not have all
-      # of them. sbe: the store that has the load's first byte
+      # of them. sbe: the store that has the load's first byte. MicroArchConfig.storeForwardHiddenStores: also finds a store with all bytes that is hidden
+      # behind a narrower one
       instr = uop.prop.instr
       terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, instr, False)
       stores = self.canonicalStores.get(terms)
@@ -828,16 +829,21 @@ class Renamer:
          d = (store.offset - offset) % M64
          return d if d < M64 // 2 else d - M64
       nearby = [stores[o] for o in ((offset + d) % M64 for d in range(-63, nBytes)) if o in stores]
+      hiddenStores = self.uArchConfig.storeForwardHiddenStores
+      def isInCache(store):
+         return (store.written is not None) and (store.written + self.uArchConfig.storeForwardFailCommit[0] <= self.reorderBuffer.clock)
       def youngest(first, before=None):
          # the youngest store (older than the store before) that wrote a byte of the load from byte first on
          best = None
-         for store in nearby:
+         for latest in nearby:
+            store = latest
             while (store is not None) and (before is not None) and (store.seq >= before.seq):
                store = store.replaced
             while (store is not None) and ((best is None) or (store.seq > best.seq)):
                d = distance(store)
                if store.width and (d < nBytes) and (d + store.width // 8 > first):
-                  best = store
+                  if not (hiddenStores and (store is not latest) and isInCache(store)):
+                     best = store
                   break
                store = store.replaced
          return best
@@ -846,6 +852,10 @@ class Renamer:
          return
       d = distance(store)
       if (d <= 0) and (d + store.width // 8 >= nBytes):
+         if hiddenStores and (store is not stores[store.offset]) and ((sbe is None) or (store.seq > sbe.seq)):
+            uop.storeBufferEntry = store
+            uop.forwardFails = False
+            uop.memRenamingBlocked = True
          return
       if (sbe is not None) and (sbe.seq > store.seq):
          return # (a store of unknown width to the same address)
