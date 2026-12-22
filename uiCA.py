@@ -254,6 +254,8 @@ class Renamer:
 
       self.renameDict = {}
       self.issueSlots = []
+      self.microcodeCycles = 0 # remaining cycles of the last microcoded instruction (MicroArchConfig.microcodeDispatch)
+      self.microcodeSlots = 0 # slots that it takes in the next group
 
       # renamed operands written by current instr.
       self.curInstrRndRenameDict = {}
@@ -280,13 +282,17 @@ class Renamer:
       self.lastRegMergeIssued = None # last uop for which register merge uops were issued
 
    def cycle(self, freeLoadQueueEntries=None):
+      self.issueSlots = [] # for each of renamerUops: its slot in the dispatch group
+      if self.microcodeCycles:
+         self.microcodeCycles -= 1
+         return []
       self.renamerActiveCycle += 1
 
       renamerUops = []
-      self.issueSlots = [] # for each of renamerUops: its slot in the dispatch group
       nEntries = 0 # entries of the IDQ that are issued in this cycle
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
-      nExtraSlots = 0 # MicroArchConfig.twoSlotIndexedMem
+      nExtraSlots = self.microcodeSlots # MicroArchConfig.twoSlotIndexedMem
+      microcoded = None # MicroArchConfig.microcodeDispatch: the instruction of which the group consists
       for lamUop in self.IDQ:
          firstUnfusedUop = lamUop.getUnfusedUops()[0]
          regMergeProps = firstUnfusedUop.prop.instr.regMergeUopPropertiesList
@@ -305,7 +311,15 @@ class Renamer:
             break
          fusedUops = lamUop.getFusedUops()
          extraSlots = 0
-         if firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
+         if firstUnfusedUop.prop.instr.microcodeDispatch and not isinstance(firstUnfusedUop, StackSyncUop):
+            if firstUnfusedUop.prop.isFirstUopOfInstr:
+               if renamerUops:
+                  break
+               microcoded = firstUnfusedUop.prop.instr
+               nExtraSlots = 0
+         elif microcoded:
+            break
+         elif firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
             extraSlots = firstUnfusedUop.prop.instr.nExtraIssueSlots
          if len(renamerUops) + nExtraSlots + len(fusedUops) + extraSlots > self.uArchConfig.issueWidth:
             break
@@ -323,6 +337,10 @@ class Renamer:
       if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
          self.renamerActiveCycle -= 1
          return [] # MicroArchConfig.loadQueueSize
+      self.microcodeSlots = 0
+      if microcoded:
+         self.microcodeCycles = microcoded.microcodeDispatch[0] - 1
+         self.microcodeSlots = microcoded.microcodeDispatch[1]
       for _ in range(nEntries):
          self.IDQ.popleft()
 
@@ -719,7 +737,7 @@ class FrontEnd:
                instrI = self.opCacheRound[0]
                # a 64-bit immediate uses two slots; an entry only contains instructions that end in the same 64-byte block (an instruction that
                # crosses a boundary belongs to the next block)
-               slots = len(instrI.uops) + (1 if 'I64' in instrI.instr.instrStr else 0)
+               slots = 1 if instrI.instr.microcodeDispatch else len(instrI.uops) + (1 if 'I64' in instrI.instr.instrStr else 0)
                window = (instrI.address + len(instrI.instr.opcode) // 2 - 1) // 64
                fields = instrI.instr.opCacheFields
                if (entryWindow is not None) and ((nOps + slots > entryOps) or (window != entryWindow)
@@ -739,6 +757,8 @@ class FrontEnd:
                   lamUop.addedToIDQ = clock
                nOps += slots
                nFields += fields
+               if instrI.instr.microcodeDispatch:
+                  break
                if self.uArchConfig.microcodeOps and (len(instrI.uops) > self.uArchConfig.microcodeOps):
                   # a microcoded instruction ends the entry; the microcode sequencer delivers its macro-ops (microcodeWidth per cycle)
                   self.microcodeBusyCycles = -(-len(instrI.uops) // self.uArchConfig.microcodeWidth) - 1
@@ -845,7 +865,7 @@ class FrontEnd:
             self.addStackSyncUop(clock, lamUop.getUnfusedUops()[0])
             self.IDQ.append(lamUop)
             lamUop.addedToIDQ = clock
-         if c.microcodeOps and (len(instrI.uops) > c.microcodeOps):
+         if c.microcodeOps and (len(instrI.uops) > c.microcodeOps) and (not instrI.instr.microcodeDispatch):
             self.microcodeBusyCycles = -(-len(instrI.uops) // c.microcodeWidth) - 1
             return
          if not self.opCacheRound:
@@ -2164,7 +2184,7 @@ def opCacheSlotsAndFields(instrI):
    isRMW = bool(instr.inputMemOperands and instr.outputMemOperands)
    isIndexedGPRStore = (any(op.memAddr.get('index') for op in instr.outputMemOperands)
                         and all(getCanonicalReg(op.reg) in GPRegs for op in instr.inputRegOperands))
-   slots = 2 if (isRMW or isIndexedGPRStore) else min(2, len(instrI.uops))
+   slots = 2 if (isRMW or isIndexedGPRStore) else 1 if instr.microcodeDispatch else min(2, len(instrI.uops))
    fields = 0 if instr.instrStr.startswith('NOP') else instr.opCacheFields + is64BitImm + instr.isBranchInstr
    return slots, fields
 

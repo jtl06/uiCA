@@ -44,6 +44,7 @@ class Instr:
    storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
+   microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
                 lcpStall, implicitRSPChange, mayBeEliminated, complexDecoder, nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr,
@@ -673,6 +674,11 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
       for instr in [instr for instr in instructions if instr.extraUops == 'move'][:nMuls]:
          instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
+
+   for forms, nCycles, nSlots in uArchConfig.microcodeDispatch:
+      for instr in instructions:
+         if instr.instrStr.startswith(forms):
+            instr.microcodeDispatch = (nCycles, nSlots)
 
    for forms, latency, divCycles in uArchConfig.divCarriedRemainder:
       for i, instr in enumerate(instructions):
