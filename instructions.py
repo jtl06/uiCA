@@ -102,6 +102,24 @@ class Instr:
    def isLastDecodedInstr(self):
       return (self.isNextToLastInstr and self.macroFusedWithNextInstr) or self.isLastInstr
 
+# MicroArchConfig.divCarriedRemainder: whether RDX before instructions[i] is the remainder of a division by one of the forms
+def isCarriedRemainder(instructions, i, forms):
+   reg = 'RDX'
+   for _ in range(len(GPRegs)): # each copy leads to another register
+      for d in range(1, len(instructions) + 1):
+         writer = instructions[i - d]
+         if any(getCanonicalReg(op.reg) == reg for op in writer.outputRegOperands):
+            break
+      else:
+         return False
+      if writer.instrStr.startswith(forms):
+         return reg == 'RDX'
+      if not re.match(r'MOV_8[9B] \((R64, R64|R32, R32)\)', writer.instrStr):
+         return False
+      i = (i - d) % len(instructions)
+      reg = getCanonicalReg(writer.inputRegOperands[0].reg)
+   return False
+
 # MicroArchConfig.twoSlotIndexedMem: instructions of one macro-op with a memory operand and without a vector register that take two issue slots:
 # read-modify-writes and CMOV from memory with any address; others if the address has a base and an index, except MOVZX and 32- and 64-bit MOV from
 # memory, NOP and prefetches
@@ -655,6 +673,12 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
       for instr in [instr for instr in instructions if instr.extraUops == 'move'][:nMuls]:
          instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
+
+   for forms, latency, divCycles in uArchConfig.divCarriedRemainder:
+      for i, instr in enumerate(instructions):
+         if instr.instrStr.startswith(forms) and isCarriedRemainder(instructions, i, forms):
+            instr.latencies = {k: l + latency for k, l in instr.latencies.items()}
+            instr.divCycles = divCycles
 
    if uArchConfig.twoSlotIndexedMem:
       for instr in instructions:
