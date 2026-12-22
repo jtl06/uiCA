@@ -1238,6 +1238,8 @@ class DSB:
       self.delayInPrevCycle = False
       while remainingSlots > 0:
          if not DSBBlock:
+            if self.uArchConfig.dsbTakenBranchEndsCycle and self.MS.hasDelivered and self.lastEntry and self.lastEntry.instrI.instr.isLastDecodedInstr():
+               return retList
             if (not secondDSBBlockLoaded) and self.DSBBlockQueue and (not self.DSBBlockQueue[0][-1].MSUops):
                secondDSBBlockLoaded = True
                DSBBlock = self.DSBBlockQueue[0]
@@ -1298,6 +1300,7 @@ class MicrocodeSequencer:
       self.uopQueue = deque()
       self.stalled = 0
       self.postStall = 0
+      self.hasDelivered = False
 
    def cycle(self):
       uops = []
@@ -1306,6 +1309,7 @@ class MicrocodeSequencer:
       elif self.uopQueue:
          while self.uopQueue and len(uops) < 4:
             uops.append(self.uopQueue.popleft())
+         self.hasDelivered = True
          if not self.uopQueue:
             self.stalled = self.postStall
       return uops
