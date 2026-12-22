@@ -678,6 +678,11 @@ MicroArchConfigs['ICX'].regLatencyOverrides = (('SHA1RNDS4 (XMM, XMM, I8)', 6),)
 # to 371 entries). An overfilled set keeps 4 entries (fitted on 55 bodies: 49 within 5 %). On 54 new bodies of real instruction mixes,
 # four passes each: within 5 % 52 (before 11); 440 entries and more 35 of 35, 360 to 439 entries 9 of 11 (two at -5.2 and -5.5 %).
 # Not modeled: a block with more than 18 uops in a 32-byte half is not cached; bodies of 7-byte NOPs run 9 % slower from the uop cache.
+# Round 17 (perf, Xeon Gold 6314U; NOP loops of 1- and 2-byte instructions at four offsets, 63 lengths, and 26 loops of mixed instructions): a
+# loop of N uops (macro-fused branch included) that is delivered from the uop cache runs at N/5 cycles per iteration, except for N <= 5 (1),
+# 7 (1.5), 9 and 10 (2) and 13 to 15 (3). RKL's numbers of unrolled copies give 1.33 cycles for 6 uops (measured 1.20), 2.33 for 11 (2.20),
+# 3.50 for 16 (3.20) and 4.00 for 18 (3.60). Five copies have no rounding loss; the other lengths keep RKL's number.
+MicroArchConfigs['ICX'].LSDUnrolling = {**MicroArchConfigs['ICX'].LSDUnrolling, **{n: 5 for n in [6, 8, 11, 12] + list(range(16, 71))}}
 MicroArchConfigs['ICX'].DSBSets = 64
 MicroArchConfigs['ICX'].DSBSetWays = 6
 MicroArchConfigs['ICX'].DSBSetRetain = 4
