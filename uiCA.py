@@ -302,8 +302,8 @@ class RenamedOperand:
             if uop.waitExtra is None:
                uop.waitExtra = repeat if (maxLoads and sb.nWaitingLoads >= maxLoads) else 0
                sb.nWaitingLoads += 1
-            ready = max(ready, uop.waitExtra + max(sb.written + latency, uop.dispatched + lat + repeat,
-                                                   sb.dataReadyCycle + uop.prop.forwardDelay + uop.prop.forwardFailDelay))
+            ready = uop.waitExtra + max(ready, sb.written + latency, uop.dispatched + lat + repeat,
+                                        sb.dataReadyCycle + uop.prop.forwardDelay + uop.prop.forwardFailDelay)
       return ready
 
 
