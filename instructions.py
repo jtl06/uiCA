@@ -45,6 +45,7 @@ class Instr:
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch
+   movePortsNotInTable = False # the instruction data has no ports for an eliminated move, i.e., for the case that it is executed
    eliminatedPorts = None # zero idioms and additions computed by the renamer: the ports that they would have (see MicroArchConfig.portRankEliminated)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
@@ -359,7 +360,20 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
             if uArchConfig.experimental and isRegMove and (not sameReg) and uops and (latData.get((instrInputRegOperands[0][0], instrOutputRegOperands[0][0]), 1) == 0):
                # e.g., movzx on Golden Cove: uops.info measured a latency of 0, i.e., the instruction is eliminated at rename (perf, Core i7-12650H:
                # 'movzx r9d, bl; movzx ebx, r9b; or rbx, r8' runs at 1 cycle per iteration)
-               mayBeEliminated = True
+               mayBeEliminated = not (uArchConfig.movzxLow4NotEliminated and (instrData['string'] in ['MOVZX (R64, R8l)', 'MOVZX (R32, R8l)'])
+                                         and (instrInputRegOperands[0][1] in ['SPL', 'BPL', 'SIL', 'DIL', 'R12B', 'R13B', 'R14B', 'R15B']))
+               if (not mayBeEliminated) or uArchConfig.foldedNarrowMoveExecutes:
+                  # the latency if it is executed
+                  latData = dict(latData)
+                  latData[(instrInputRegOperands[0][0], instrOutputRegOperands[0][0])] = 1
+            movePortsNotInTable = mayBeEliminated and (not portData)
+            if uArchConfig.foldedNarrowMoveExecutes and movePortsNotInTable:
+               from instrData.uArchInfo import ALUPorts
+               portData = {''.join(ALUPorts[uArchConfig.name]): 1}
+            if (uArchConfig.renamerImmediateLimit and instrD['iform'].startswith('MOV_GPRv_IMMz') and (immediate is not None)
+                  and (getRegSize(instrOutputRegOperands[0][1]) == 64) and (-uArchConfig.renamerImmediateLimit <= immediate < uArchConfig.renamerImmediateLimit)):
+               uops = 0
+               portData = {}
             if (uArchConfig.experimental and isRegMove and sameReg and uArchConfig.sameRegMoveEliminated
                   and instrD['iform'].split('_')[0] == 'MOV'):
                # e.g., 'mov eax, eax' on Zen 3
@@ -542,6 +556,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                                 nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr, isLoadSerializing, isStoreSerializing,
                                 macroFusibleWith)
             instruction.extraUops = perfData.get('extraUops')
+            instruction.movePortsNotInTable = movePortsNotInTable and not (uArchConfig.foldedNarrowMoveExecutes and getRegSize(instrOutputRegOperands[0][1]) == 32)
             if uArchConfig.branchPorts and instrD['category'] in ('COND_BR', 'UNCOND_BR') and portData:
                memPorts = uArchConfig.loadPorts + uArchConfig.storeAddrPorts + uArchConfig.storeDataPorts
                newPortData = {}
@@ -593,6 +608,8 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
          if instruction.instrStr in prevInstr.macroFusibleWith and (addr % 64) != 0 and fusibleMemForm(prevInstr, instruction, uArchConfig):
             instruction.macroFusedWithPrevInstr = True
             prevInstr.macroFusedWithNextInstr = True
+            if uArchConfig.fusedCompareNotUnlaminated and (not prevInstr.uopsMS):
+               prevInstr.retireSlots = min(prevInstr.retireSlots, prevInstr.uopsMITE)
             instrPorts = list(instruction.portData.keys())[0]
             if prevInstr.uops == 0: #ToDo: is this necessary?
                prevInstr.uops = instruction.uops

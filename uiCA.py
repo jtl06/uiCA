@@ -414,10 +414,14 @@ class Renamer:
       nGPRMoveElim = 0
       nSIMDMoveElim = 0
 
+      notEliminated = self.narrowMovesOfFoldedValues(renamerUops) if self.uArchConfig.foldedNarrowMoveExecutes else ()
+
       for slot, fusedUop in enumerate(renamerUops):
          if slot in self.uArchConfig.moveElimBlockedSlots:
             continue # MicroArchConfig.moveElimBlockedSlots
          for uop in fusedUop.getUnfusedUops():
+            if uop in notEliminated:
+               continue
             if uop.prop.instr.mayBeEliminated and (not uop.prop.isRegMergeUop) and (not isinstance(uop, StackSyncUop)):
                canonicalInpReg = getCanonicalReg(uop.prop.instr.inputRegOperands[0].reg)
 
@@ -641,6 +645,28 @@ class Renamer:
          self.multiUseSIMDDictUseInCycle[self.renamerActiveCycle] = len(self.multiUseSIMDDict)
 
       return renamerUops
+
+   def narrowMovesOfFoldedValues(self, renamerUops):
+      # MicroArchConfig.foldedNarrowMoveExecutes: the moves with a 32-bit destination among the uops of this cycle whose source the renamer computed
+      moves = set()
+      folded = set(self.foldedWidth)
+      for fusedUop in renamerUops:
+         for uop in fusedUop.getUnfusedUops():
+            instr = uop.prop.instr
+            if uop.prop.isRegMergeUop or isinstance(uop, StackSyncUop) or (not uop.prop.isLastUopOfInstr):
+               continue
+            src = instr.foldedInputReg
+            if instr.mayBeEliminated:
+               src = getCanonicalReg(instr.inputRegOperands[0].reg)
+               if (src in folded) and (getRegSize(instr.outputRegOperands[0].reg) == 32):
+                  moves.add(uop)
+                  src = None
+               elif src not in folded:
+                  src = None
+            for op in instr.outputRegOperands:
+               if src is not None: folded.add(getCanonicalReg(op.reg))
+               else: folded.discard(getCanonicalReg(op.reg))
+      return moves
 
    def getRenameDictKey(self, op):
       if isinstance(op, RegOperand):
@@ -1818,6 +1844,8 @@ class Scheduler:
       # MicroArchConfig.portRankWindow, portRankEliminated: the ports with which a uop counts for the uops after it (None: it does not count)
       if not self.uArchConfig.portRankEliminated:
          return None if uop.eliminated else uop.prop.possiblePorts
+      if uop.eliminated and uop.prop.instr.movePortsNotInTable:
+         return None
       return uop.prop.possiblePorts or uop.prop.instr.eliminatedPorts
 
    def addNewUops(self, clock, newUops, issueSlots):

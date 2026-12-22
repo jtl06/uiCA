@@ -317,6 +317,15 @@ class MicroArchConfig:
       self.vecBypassCosts = ()
       # with vecBypassCosts: instructions (first word, without a leading V) for which an operand that the loop never writes counts as a zero idiom
       self.zeroLiveInOperands = ()
+      # 'movzx r32/r64, r8' with a source whose number has the low three bits 4 to 7 (SPL, BPL, SIL, DIL, R12B to R15B) is executed, not eliminated
+      # (for the configurations without movzxHigh8AliasCanBeEliminated, the table has this)
+      self.movzxLow4NotEliminated = False
+      # with renameImmediateFolding: a move with a 32-bit destination from a register whose value the renamer computed is executed, not eliminated
+      self.foldedNarrowMoveExecutes = False
+      # a macro-fused CMP or TEST with memory and an index register is not unlaminated
+      self.fusedCompareNotUnlaminated = False
+      # 'mov r64, imm32' with -limit <= imm < limit is handled by the renamer (0: off)
+      self.renamerImmediateLimit = 0
 
    @property
    def rmwForwardDelay(self):
@@ -1051,3 +1060,9 @@ MicroArchConfigs['ICX'].aesBypassDelay = 0
 # An assumption about programs, not about the CPU: these instructions widen or sum bytes with a register that was zeroed before the loop (all of the
 # 243 such operands in the programs of the development loops but one)
 MicroArchConfigs['ICX'].zeroLiveInOperands = ('PUNPCKLBW', 'PUNPCKHBW', 'PUNPCKLWD', 'PUNPCKHWD', 'PUNPCKLDQ', 'PUNPCKHDQ', 'PSADBW')
+# Moves and immediates that the renamer does not handle, and one that it does (perf, Core i7-12650H P-core, round 17: all 16 sources of MOVZX; MOV r32 and
+# MOVZX after ADD or LEA with an immediate; indexed CMP and TEST with a branch, 8 to 64 bits; the limits of the immediate are -1024 and 1023)
+MicroArchConfigs['ADL-P'].movzxLow4NotEliminated = True
+MicroArchConfigs['ADL-P'].foldedNarrowMoveExecutes = True
+MicroArchConfigs['ADL-P'].fusedCompareNotUnlaminated = True
+MicroArchConfigs['ADL-P'].renamerImmediateLimit = 1024
