@@ -175,8 +175,10 @@ AMD_FP_PORTS = {'0': 'k', '1': 'l', '2': 'm', '3': 'n', '4': 'o', '5': 'p'}
 AMD_PORTS_FOR_CATEGORY = {'COND_BR': 'ad', 'UNCOND_BR': 'ad', 'CALL': 'ad', 'RET': 'ad',
                           'SHIFT': 'bc', 'ROTATE': 'bc', 'CMOV': 'ad', 'SETCC': 'ad'}
 AMD_PORTS_FOR_ICLASS = {'IMUL': 'b', 'MUL': 'b', 'MULX': 'b', 'DIV': 'a', 'IDIV': 'a', 'BSF': 'b', 'BSR': 'b', 'PDEP': 'b', 'PEXT': 'b', 'CRC32': 'b',
-                        'BT': 'bc', 'BTC': 'bc', 'BTR': 'bc', 'BTS': 'bc', 'BEXTR': 'bc', 'BZHI': 'bc', 'TZCNT': 'bc', 'SHLD': 'bc', 'SHRD': 'bc',
+                        'BT': 'bc', 'BTC': 'bc', 'BTR': 'bc', 'BTS': 'bc', 'BEXTR': 'bc', 'BZHI': 'bc', 'SHLD': 'bc', 'SHRD': 'bc',
                         'SARX': 'bc', 'SHLX': 'bc', 'SHRX': 'bc', 'RORX': 'bc', 'LAHF': 'd'}
+# TZCNT: both macro-ops run on any ALU (perf, Ryzen 7 7735U, round 17: 1, 2, 4 TZCNT next to 14 SHLX, which need ALU1/2: 7.00 cycles; with one of
+# the macro-ops on ALU1/2: 7.5, 8, 9; next to LEA (k + 1 + 2 n) / 4).
 # Measured on a Ryzen 7 7735U (Zen 3+): the register/immediate forms of these instructions are fused with a subsequent jnz. We assume that
 # this holds for all conditional jumps; forms with memory operands were not measured and are treated as not fusible.
 AMD_MACRO_FUSIBLE_ICLASSES = ['CMP', 'TEST', 'ADD', 'SUB', 'AND', 'OR', 'XOR', 'INC', 'DEC']
