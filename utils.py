@@ -46,10 +46,10 @@ class AbstractValueGenerator:
       return self.abstractValueDict[key]
 
    def getAddressKey(self, memAddr, instr: Instr):
-      # RIP-relative: relative to a fixed origin, not to the end of the instruction. A displacement of 0 is a relocation that was not applied (object files)
+      # RIP-relative: relative to the start of the block, not to the end of the instruction. A displacement of 0 is a relocation that was not applied (object files)
       disp = memAddr.get('disp')
       if disp and (memAddr.get('base') == 'RIP'):
-         disp += instr.endAddress
+         disp += instr.endOffset
       return (self.getAbstractValueForReg(memAddr.get('base')), self.getAbstractValueForReg(memAddr.get('index')), memAddr.get('scale'), disp)
 
    def recordStore(self, key, instr: Instr):

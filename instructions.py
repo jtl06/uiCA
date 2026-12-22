@@ -47,6 +47,7 @@ class Instr:
    opCacheFields = 0 # number of immediate and displacement fields (see MicroArchConfig.opCacheEntryFields)
    extraUops = None # 'mul', 'move': AMD instructions with uops that only occupy ports; see AMD_WIDENING_MUL_ALU_UOPS and AMD_V2G_ALU_UOPS in convertXML.py
    endAddress = 0 # address of the next instruction, relative to an arbitrary origin
+   endOffset = 0 # the same, relative to the start of the block
    storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
@@ -696,6 +697,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
             instruction.TPKey = key
 
       instruction.endAddress = nextAddr
+      instruction.endOffset = nextAddr - alignmentOffset
 
       # Macro-fusion
       if instructions:
