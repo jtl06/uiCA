@@ -2588,10 +2588,6 @@ class Scheduler:
       # items without a class: the queues of their addresses (a read-modify-write counts once: its store address has other ports)
       memItems = [item for item in newItems if item.usesLoadPort or (item.hasStoreAddr and (item.follows is None))]
       candidates = sorted(sorted(range(3), key=lambda q: (old[q], q))[:max(1, len(memItems))])
-      for k, item in enumerate(memItems):
-         if not item.queues:
-            item.queue = candidates[k % len(candidates)]
-
       items = self.waitingItems + newItems
       withClass = [item for item in items if item.queues]
       for n in range(len(withClass), -1, -1):
@@ -2602,6 +2598,10 @@ class Scheduler:
          item.queue = queue
       waiting = set(withClass[n:])
       self.waitingItems = [item for item in items if (item in waiting) or (item.follows in waiting)]
+      # (those that wait are not counted here)
+      for k, item in enumerate(item for item in memItems if item not in self.waitingItems):
+         if not item.queues:
+            item.queue = candidates[k % len(candidates)]
       return [item for item in items if not ((item in waiting) or (item.follows in waiting))]
 
    def getQueueItem(self, fusedUop, issueSlot):
