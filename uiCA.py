@@ -1510,14 +1510,16 @@ class ReorderBuffer:
                uop.executed = clock
 
    def takesInternalVecReg(self, fusedUop):
-      # MicroArchConfig.splitLoadAllocatesReg, internalUopAllocatesReg: a vector register for a value that only other uops of the instruction read
+      # MicroArchConfig.splitLoadAllocatesReg, internalUopAllocatesReg: a vector register for a value that only other uops of the instruction read,
+      # and (internalUopAllocatesReg) for a mask register
       uops = fusedUop.getUnfusedUops()
       if (self.uArchConfig.splitLoadAllocatesReg and (len(uops) == 1) and uops[0].prop.isLoadUop
             and all(isinstance(op, PseudoOperand) for op in uops[0].prop.outputOperands) and hasVecRegOperand(uops[0].prop.instr)):
          return True
       return self.uArchConfig.internalUopAllocatesReg and any(
          u.prop.possiblePorts and (not u.eliminated) and not (u.prop.isLoadUop or u.prop.isStoreAddressUop or u.prop.isStoreDataUop)
-         and all(isinstance(op, PseudoOperand) for op in u.prop.outputOperands) and hasVecRegOperand(u.prop.instr) for u in uops)
+         and all((isinstance(op, PseudoOperand) or (isinstance(op, RegOperand) and op.reg.startswith('K'))) for op in u.prop.outputOperands)
+         and hasVecRegOperand(u.prop.instr) for u in uops)
 
 
 def countLoadsAndStores(fusedUop):
