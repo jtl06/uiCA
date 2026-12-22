@@ -745,9 +745,12 @@ class Renamer:
       for fusedUop in renamerUops:
          for uop in fusedUop.getUnfusedUops():
             instr = uop.prop.instr
-            if uop.prop.isRegMergeUop or isinstance(uop, StackSyncUop) or (not uop.prop.isLastUopOfInstr):
+            if isinstance(uop, StackSyncUop):
+               folded.discard('RSP') # the value comes from this uop
                continue
-            src = instr.foldedInputReg
+            if uop.prop.isRegMergeUop or (not uop.prop.isLastUopOfInstr):
+               continue
+            src = None if instr.macroFusedWithNextInstr else instr.foldedInputReg # (add + jnz is executed)
             if instr.mayBeEliminated:
                src = getCanonicalReg(instr.inputRegOperands[0].reg)
                if (src in folded) and (getRegSize(instr.outputRegOperands[0].reg) == 32):
