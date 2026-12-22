@@ -139,7 +139,7 @@ def vecReaderRow(uop):
 class Uop:
    __slots__ = ('idx', 'prop', 'instrI', 'fusedUop', 'actualPort', 'eliminated', 'renamedInputOperands', 'renamedOutputOperands', 'storeBufferEntry',
                 'memRenamingBlocked', 'foldedInputs', 'forwardFails', 'latReducedDueToFastPtrChasing', 'readyForDispatch', 'dispatched', 'executed',
-                'failSerial', 'oldDests', 'waitStore', 'partialStore', 'waitExtra')
+                'failSerial', 'oldDests', 'waitStore', 'partialStore', 'waitExtra', 'forwardsEarly')
    idx_iter = count()
 
    def __init__(self, prop, instrI):
@@ -163,6 +163,7 @@ class Uop:
       self.waitStore = None
       self.partialStore = None
       self.waitExtra = None
+      self.forwardsEarly = False # MicroArchConfig.storeForwardEarly
       self.readyForDispatch = None
       self.dispatched = None
       self.executed = None
@@ -273,6 +274,8 @@ class RenamedOperand:
          memReady = max(sb.addressReadyCycle, sb.dataReadyCycle) + self.uop.prop.forwardDelay # ToDo
          if self.uop.forwardFails:
             memReady += self.uop.prop.forwardFailDelay
+         elif self.uop.forwardsEarly:
+            memReady -= 1
          self.__ready = max(self.uop.dispatched + lat, memReady)
          fs = self.uop.failSerial
          if fs is not None:
@@ -369,6 +372,14 @@ def takesFirstBytesFromStore(instrStr, storeWidth):
    if 'MM' in instrStr:
       return (width == 128) and (storeWidth >= 32) and ('YMM' not in instrStr) and ('ZMM' not in instrStr) and isVecOp(instrStr)
    return (width in (16, 32, 64)) and (PARTIAL_FORWARD_EXCLUDED_RE.match(instrStr) is None)
+
+def forwardsEarly(load, store):
+   # MicroArchConfig.storeForwardEarly
+   if load.outputMemOperands:
+      return False
+   if not isVecOp(load.instrStr):
+      return not load.instrStr.startswith('MOVSX')
+   return ('YMM' not in load.instrStr) and ('ZMM' not in load.instrStr) and (load.uops == 1) and (not isVecOp(store.instrStr))
 
 class Renamer:
    def __init__(self, IDQ, reorderBuffer, uArchConfig: MicroArchConfig, initPolicy, instructions):
@@ -648,6 +659,8 @@ class Renamer:
                         if isAppend and uop.forwardFails and (uop.storeBufferEntry is sbe):
                            uop.waitStore = sbe
                            uop.failSerial = None
+                     if self.uArchConfig.storeForwardEarly and (uop.storeBufferEntry is not None) and (not isAppend):
+                        uop.forwardsEarly = forwardsEarly(uop.prop.instr, uop.storeBufferEntry.uops[0].prop.instr)
 
                   prop = uop.prop
                   if prop.renameKeys is None:

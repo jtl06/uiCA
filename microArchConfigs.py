@@ -330,6 +330,9 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # a load that does not write memory gets the value of a store that has all of its bytes one cycle earlier, if the instruction has no vector register
+      # operand and does not sign-extend, or if it is one load uop into an XMM register and the store has no vector register operand
+      self.storeForwardEarly = False
       # no load gets its value at rename from a store whose instruction has a vector register operand
       self.memRenamingNotFromVector = False
       # implicit changes of RSP (PUSH, POP) and writes of AH, BH, CH, DH do not keep a loop out of the loop stream detector
@@ -1164,5 +1167,7 @@ MicroArchConfigs['ADL-P'].memRenamingExcluded = ('MOVSX', 'MOVSXD', 'ADC', 'ADCX
 # i7-12650H P-core, round 17)
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'noIndex'
 MicroArchConfigs['ADL-P'].memRenamingRulesForAll = True
+# Store to load: 5 cycles into general-purpose registers and from these to a plain XMM load, 6 for everything else (perf, Core i7-12650H P-core, round 17)
+MicroArchConfigs['ADL-P'].storeForwardEarly = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
