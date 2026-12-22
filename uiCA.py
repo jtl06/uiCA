@@ -2242,7 +2242,8 @@ class Scheduler:
                and (isAES(renInpOp.uop.prop.instr.instrStr) != isAES(uop.prop.instr.instrStr))):
             r += self.uArchConfig.aesBypassDelay
          if (self.uArchConfig.fastAddBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
-               and (not uop.prop.isStoreDataUop) and isFastAdd(renInpOp.uop.prop.instr.instrStr) and not isFastAdd(uop.prop.instr.instrStr)):
+               and (not uop.prop.isStoreDataUop) and isFastAdd(renInpOp.uop.prop.instr.instrStr) and not isFastAdd(uop.prop.instr.instrStr)
+               and not isinstance(renInpOp.uop, StackSyncUop)):
             if self.uArchConfig.fastAddDelaysAllInputs:
                fastAddInput = True
             else:
