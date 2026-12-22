@@ -1564,6 +1564,9 @@ def isBudgetVecOp(prop):
    return (max(prop.latencies.values(), default=1) <= 1) or (BUDGET_OP_RE.match(prop.instr.instrStr) is not None)
 
 
+INT_DIVIDE_RE = re.compile(r'^I?DIV[ _]') # see MicroArchConfig.intDividerPort
+INT_DIVIDE_NARROW_RE = re.compile(r'[(, ](R8[lh]|[RM](8|16))[,)]')
+
 class Scheduler:
    def __init__(self, uArchConfig: MicroArchConfig):
       self.uArchConfig = uArchConfig
@@ -1595,6 +1598,8 @@ class Scheduler:
       self.loadUopsSinceLastLoadFence = []
       self.blockedResources = dict() # for how many remaining cycle a resource will be blocked
       self.blockedResources['div'] = 0
+      self.readyIntDivUops = [] # MicroArchConfig.intDividerPort
+      self.blockedResources['intDiv'] = 0
       self.dependentUops = dict() # uops that have an operand that is written by a non-executed uop
       self.allPortsList = list(allPorts[self.uArchConfig.name])
       self.hasPorts4And9 = ('4' in self.allPortsList) and ('9' in self.allPortsList)
@@ -1628,7 +1633,9 @@ class Scheduler:
    def cycle(self, clock, newUops, issueSlots):
       if clock in self.uopsReadyInCycle:
          for uop in self.uopsReadyInCycle[clock]:
-            if uop.prop.divCycles:
+            if self.isIntDivide(uop.prop):
+               heappush(self.readyIntDivUops, (uop.idx, uop))
+            elif uop.prop.divCycles:
                heappush(self.readyDivUops, (uop.idx, uop))
             else:
                heappush(self.readyQueue[uop.actualPort], (uop.idx, uop))
@@ -1646,6 +1653,9 @@ class Scheduler:
       self.processNonReadyUops(clock)
       self.processPendingFences(clock)
       self.updateBlockedResources()
+
+   def isIntDivide(self, prop):
+      return bool(self.uArchConfig.intDividerPort and prop.divCycles and INT_DIVIDE_RE.match(prop.instr.instrStr))
 
    # MicroArchConfig.fpSchedulers
    def getFPPorts(self, s, uop):
@@ -1769,6 +1779,9 @@ class Scheduler:
          if (port == self.uArchConfig.dividerPort and (not self.blockedResources['div']) and self.readyDivUops
                and ((not self.readyQueue[port]) or self.readyDivUops[0][0] < self.readyQueue[port][0][0])):
             queue = self.readyDivUops
+         if (port == self.uArchConfig.intDividerPort and (not self.blockedResources['intDiv']) and self.readyIntDivUops
+               and ((not queue) or self.readyIntDivUops[0][0] < queue[0][0])):
+            queue = self.readyIntDivUops
          if self.blockedResources.get('port' + port):
             continue
          if not queue:
@@ -1847,7 +1860,12 @@ class Scheduler:
          if uop.prop.isLoadUop and self.uArchConfig.loadQueueSize:
             heappush(self.loadQueueReleases, clock + self.uArchConfig.loadQueueHold + hasDelayedAddress(uop.prop.memAddr, self.uArchConfig))
 
-         self.blockedResources['div'] += uop.prop.divCycles
+         if self.isIntDivide(uop.prop):
+            self.blockedResources['intDiv'] += uop.prop.divCycles
+            narrow = INT_DIVIDE_NARROW_RE.search(uop.prop.instr.instrStr)
+            self.blockedResources['port' + port] = 1 if narrow else self.uArchConfig.intDividerPortCycles
+         else:
+            self.blockedResources['div'] += uop.prop.divCycles
          splitPattern = uop.prop.instr.splitLoadPattern
          if uop.prop.isLoadUop and splitPattern and splitPattern[uop.instrI.rnd % len(splitPattern)]:
             # a load that crosses a 64-byte line (see MicroArchConfig.splitLoadCycles)

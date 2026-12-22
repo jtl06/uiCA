@@ -340,6 +340,10 @@ class MicroArchConfig:
       self.firstStoreWrittenAlone = False
       # with storeForwardFailCommit: if this many loads have already waited for the store, a further one needs 'repeat' more cycles (None: no limit)
       self.storeForwardFailLoads = None
+      # port behind which integer divides have a divider of their own (None: they use the divider behind dividerPort). A divide waits in a queue of its
+      # own; when it goes, the port takes no other uop for intDividerPortCycles cycles (one cycle for an 8- or 16-bit divisor)
+      self.intDividerPort = None
+      self.intDividerPortCycles = 1
       # with storeForwardFailCommit: a narrower store at the first byte of the load does not block it if the load reads 2 to 8 bytes for general-purpose
       # registers (without sign extension), or 16 bytes into XMM registers from a store of at least 4 bytes; the value is available
       # storeForwardDelay + this many cycles after the store's address and data, and the load only waits for older stores of the other bytes
@@ -1096,5 +1100,9 @@ MicroArchConfigs['ADL-P'].firstStoreWrittenAlone = True
 MicroArchConfigs['ADL-P'].storeForwardFailLoads = 2
 MicroArchConfigs['ADL-P'].storeForwardPartialDelay = 14
 MicroArchConfigs['ADL-P'].storeForwardFailDelay = 13
+# DIV and IDIV have a divider behind port 1 (perf, Core i7-12650H P-core, round 17: with 3 to 11 POPCNT, IMUL, PDEP or BSR beside a divide, 32- and 64-bit
+# divides keep port 1 busy for two cycles, 8- and 16-bit ones for one; FP divides in parallel are not slower. Within 5 %: 0 -> 52 of 73)
+MicroArchConfigs['ADL-P'].intDividerPort = '1'
+MicroArchConfigs['ADL-P'].intDividerPortCycles = 2
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
