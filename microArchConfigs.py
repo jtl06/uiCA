@@ -1147,5 +1147,7 @@ MicroArchConfigs['ADL-P'].movssMergeLatency = 1
 # fillers) give the size
 MicroArchConfigs['ADL-P'].internalUopAllocatesReg = True
 MicroArchConfigs['ADL-P'].vecRegFileSize = 292
+# Port 1 writes the first of two results (MUL, MULX) at its own time
+MicroArchConfigs['ADL-P'].wbFirstResult = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
