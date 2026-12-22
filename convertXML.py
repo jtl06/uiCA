@@ -28,8 +28,17 @@ DATA_FROM_LATENCY_CORRECTIONS = {
            'DPPS': 2, 'VDPPS': 2, 'DPPD': 1, 'VDPPD': 1},
 }
 
+# perf, Ryzen 7 7735U (round 17, 950 probes): the microcoded instructions of MicroArchConfig.microcodeDispatch use all four ALUs in each of their D
+# cycles: 2 D slots on ALU1/2 and 2 D on ALU0/3 (k RORX after one of them: D + ceil(k / 2) cycles); one of the slots of SHLD and SHRD is on ALU1; BSF uses one
+# more on any ALU. SHLD and SHRD by CL are like those by an immediate: one every 1.5 cycles, 2 cycles from every input, no flags input.
+AMD_MICROCODED_PORTS = {'SHLD': {'b': 1, 'bc': 1, 'ad': 2}, 'SHRD': {'b': 1, 'bc': 1, 'ad': 2}, 'CMPXCHG': {'bc': 4, 'ad': 4},
+                        'BSF': {'bc': 4, 'ad': 4, 'abcd': 1}, 'BSR': {'bc': 6, 'ad': 6}}
+def microcodedPorts(iclass):
+   return {'ports': AMD_MICROCODED_PORTS[iclass]}
+
 # Corrections of single instructions for the experimental configurations: instruction string -> 'TP' (AMD) or 'TP_MS' (Intel, see
-# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read. Applied to the data of the configuration, also when it
+# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read, 'noFlagsR': no
+# flags are read, 'ports': the ports of its uops. Applied to the data of the configuration, also when it
 # uses another one's data (ICX); found as probe forms that the random loops of the development sets (microbench dev11, dev9, fresh) mispredict
 # in the same direction, and measured as loops of one instruction (microbench mb/instr7.txt, measurements/mb/instr7_*.json).
 INSTR_CORRECTIONS = {
@@ -67,6 +76,10 @@ INSTR_CORRECTIONS = {
       # r14' and 'vaddsd xmm0, xmm0, xmm1': 6.00 cycles per iteration; uops.info: 0); also VCVTSD2SS and VCVTSS2SD with a memory operand
       **{'VCVTSI2%s (XMM, XMM, %s)' % (i, s): {'lat': {('REG1', 'REG0'): 3}} for i in ('SS', 'SD') for s in ('R32', 'R64', 'M32', 'M64')},
       'VCVTSD2SS (XMM, XMM, M64)': {'lat': {('REG1', 'REG0'): 3}}, 'VCVTSS2SD (XMM, XMM, M32)': {'lat': {('REG1', 'REG0'): 3}},
+      **{'%s (R%d, R%d%s)' % (i, w, w, s): microcodedPorts(i) for w in (16, 32, 64)
+         for i, l in (('SHLD', (', 0', ', I8')), ('SHRD', (', 0', ', I8')), ('BSF', ('',)), ('BSR', ('',)), ('CMPXCHG', ('',))) for s in l},
+      **{'%s (R%d, R%d, CL)' % (i, w, w): {**microcodedPorts(i), 'TP': 1.5, 'lat': {('REG2', 'REG3'): 2}, 'latDel': ('REG3',), 'noFlagsR': True}
+         for i in ('SHLD', 'SHRD') for w in (16, 32, 64)},
    },
    # perf, Core i7-12650H: (V)AESKEYGENASSIST 15 cycles per instruction (uops.info: 13), CMPXCHG8B 13 (11), CMPXCHG16B 16 (13.9); a chain
    # of SHA256RNDS2 through its destination: 4 cycles (uops.info: 6)
@@ -161,6 +174,9 @@ def applyInstrCorrections(arch, instrString, perfData):
    if not c:
       return perfData
    perfData = dict(perfData)
+   if 'ports' in c:
+      perfData['ports'] = c['ports']
+      perfData['uops'] = sum(c['ports'].values())
    for k in ('TP', 'TP_MS', 'divC'):
       if k in c:
          perfData[k] = c[k]
@@ -549,7 +565,7 @@ def main():
             if XMLInstr.attrib.get('locked', '') == '1':
                instrData['locked'] = 1
 
-            if readFlags:
+            if readFlags and not INSTR_CORRECTIONS.get(archNode.attrib['name'], {}).get(instrString, {}).get('noFlagsR'):
                instrData['flagsR'] = readFlags
             if writtenFlags:
                instrData['flagsW'] = writtenFlags
