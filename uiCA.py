@@ -2346,8 +2346,9 @@ class Scheduler:
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
                if self.binding: # AMD: the first result, and no result of uops that only stand for lost cycles
-                  l = min((l for l in lats.values() if l), default=None) if self.uArchConfig.wbFirstResult else max(lats.values(), default=None)
-                  wbCycle = (clock + l) if (l and not e[1].prop.isUnqueued) else None
+                  # (only latencies of 0, e.g., LEA of a register alone: the cycle of the dispatch)
+                  l = min((l for l in lats.values() if l), default=0) if self.uArchConfig.wbFirstResult else max(lats.values(), default=0)
+                  wbCycle = (clock + l) if (lats and not e[1].prop.isUnqueued) else None
                if self.wbGprOnly: # MicroArchConfig.wbGprOnly: the cycle in which the general-purpose register result is written
                   gl = [l for o, l in lats.items() if isinstance(o, RegOperand) and getCanonicalReg(o.reg) in GPRegs]
                   if self.uArchConfig.wbFlags and not gl: # MicroArchConfig.wbFlags
