@@ -467,6 +467,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
 
             if zmmRegistersInUse and any(('MM' in reg) for reg in instrD['regOperands'].values()):
                # if an instruction uses zmm registers, port 1 is not available for other vector instructions
+               portData = dict(portData) # a copy: the table's own entry must not change for later simulations in this process
                for p, u in list(portData.items()):
                   if ('1' in p) and (p != '1'):
                      del portData[p]
