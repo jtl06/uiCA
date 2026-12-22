@@ -13,6 +13,12 @@ def memWidth(instrStr):
    m = re.search(r'\bM(\d+)\b', instrStr)
    return int(m.group(1)) if m else None
 
+def accessWidth(instr):
+   # width (in bits) with which an instruction accesses memory: as memWidth, but CALL stores 64 bits, and a PUSH or POP that moves RSP by 2 accesses 16
+   if instr.instrStr.startswith('CALL'): return 64
+   width = memWidth(instr.instrStr)
+   return 16 if (width and (instr.implicitRSPChange in (-2, 2))) else width
+
 def fusibleMemForm(prevInstr, branch, uArchConfig):
    # MicroArchConfig.amdBranchFusionRules (other microarchitectures: the instruction data decides)
    if not uArchConfig.isAMD:
@@ -260,9 +266,9 @@ def bankLimitedLoads(instructions, uArchConfig):
       if best is None:
          return False
       store = best[2]
-      if any(('MM' in op.reg) for op in store.inputRegOperands) or (store.instrStr.startswith('MOV') and (store.immediate is not None)):
+      if any(('MM' in op.reg) for op in store.inputRegOperands) or store.instrStr.startswith('CALL') or (store.instrStr.startswith('MOV') and (store.immediate is not None)):
          return False
-      return (memWidth(instr.instrStr) or 32) <= (memWidth(store.instrStr) or 0)
+      return (accessWidth(instr) or 32) <= (accessWidth(store) or 0)
 
    nLoads = 0
    banks = {} # bank -> loads that always read it
@@ -274,7 +280,7 @@ def bankLimitedLoads(instructions, uArchConfig):
          pos = position(n, memOp.memAddr)
          if (pos is None) or (pos[1] % 64) or instr.instrStr.startswith('PREFETCH') or isRenamed(n, instr, memOp.memAddr, pos):
             continue
-         size = (memWidth(instr.instrStr) or 32) // 8
+         size = (accessWidth(instr) or 32) // 8
          regs = (memOp.memAddr.get('base'), memOp.memAddr.get('index')) if (uArchConfig.loadBanks == 2) else None
          for bank in set(b % 16 for b in range(pos[0] // 4, (pos[0] + size - 1) // 4 + 1)):
             banks.setdefault((regs, bank), []).append(instr)
@@ -666,7 +672,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                             and all(getCanonicalReg(r) in GPRegs for _, r in instrOutputRegOperands))
                instruction.memRenaming = (bool(memLat) and (min(memLat) <= 1)) or isGPRLoad
             if instruction.memRenaming and instrInputMemOperands and (not instrOutputMemOperands):
-               if ((uArchConfig.memRenamingWidths and (memWidth(instruction.instrStr) not in uArchConfig.memRenamingWidths))
+               if ((uArchConfig.memRenamingWidths and (accessWidth(instruction) not in uArchConfig.memRenamingWidths))
                      or (instrD['iform'].split('_')[0] in uArchConfig.memRenamingExcluded)):
                   instruction.memRenaming = False
             break

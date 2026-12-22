@@ -569,9 +569,7 @@ class Renamer:
                         self.latestStores[uop.prop] = sbe
                      if self.uArchConfig.storeForwardOverlap and key is not None:
                         self.storeBufferByBase.setdefault(key[:3], {})[key[3] or 0] = sbe
-                     sbe.width = self.accessWidth(uop.prop.instr)
-                     if self.uArchConfig.storeForwardFailCommit and uop.prop.instr.instrStr.startswith('CALL'):
-                        sbe.width = 64
+                     sbe.width = accessWidth(uop.prop.instr)
                      self.absValGen.recordStore(key, uop.prop.instr)
                      if self.canonicalAddr and key is not None:
                         address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
@@ -586,7 +584,7 @@ class Renamer:
                            operand = id(uop.prop.memAddr)
                            self.appendLoads |= self.append.loadsOfStore.get(operand, set())
                            self.streamStores[self.append.streams[operand]] = (operand, address[0], sbe)
-                     if self.uArchConfig.memRenamingWidths and (sbe.width not in self.uArchConfig.memRenamingWidths):
+                     if self.uArchConfig.memRenamingWidths and ((sbe.width not in self.uArchConfig.memRenamingWidths) or uop.prop.instr.instrStr.startswith('CALL')):
                         sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
                         if any(self.foldedWidth.get(getCanonicalReg(op.reg), 0) > sbe.width for op in uop.prop.instr.inputRegOperands):
@@ -628,12 +626,12 @@ class Renamer:
                         if store and (store[0] in self.append.stores) and (store[1] != self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)[0]):
                            sbe, isAppend, overlapOffset = store[2], True, 1 # the distance is unknown, but not 0: a load as wide as the store reaches past it
                            uop.storeBufferEntry = sbe
-                     if (sbe is not None) and sbe.width and (self.accessWidth(uop.prop.instr) or 0) > sbe.width - 8 * overlapOffset:
+                     if (sbe is not None) and sbe.width and (accessWidth(uop.prop.instr) or 0) > sbe.width - 8 * overlapOffset:
                         uop.forwardFails = True
                      if uop.forwardFails and self.uArchConfig.storeForwardFailInterval:
                         uop.failSerial = self.failSerial
                      if (sbe is not None) and self.uArchConfig.memRenamingWidths:
-                        uop.memRenamingBlocked = (not sbe.renamable) or ((self.accessWidth(uop.prop.instr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
+                        uop.memRenamingBlocked = (not sbe.renamable) or ((accessWidth(uop.prop.instr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
                      if isAppend:
                         uop.memRenamingBlocked = True
                      elif (sbe is not None) and uop.prop.instr.memRenaming and (canonicalOnly or self.uArchConfig.memRenamingRulesForAll):
@@ -786,17 +784,13 @@ class Renamer:
          return sbe, overlapOffset, False
       return found, foundOffset, (found is not None)
 
-   def accessWidth(self, instr):
-      # MicroArchConfig.storeForwardFailCommit: a PUSH or POP of 16 bits accesses 2 bytes (memWidth: 64 bits for each PUSH and POP)
-      return 16 if (self.uArchConfig.storeForwardFailCommit and (instr.implicitRSPChange in (-2, 2))) else memWidth(instr.instrStr)
-
    def findBlockingStore(self, uop, sbe):
       # MicroArchConfig.storeForwardFailCommit: sets uop.waitStore, uop.partialStore if the youngest store that wrote a byte of the load does not have all
       # of them. sbe: the store that has the load's first byte
       instr = uop.prop.instr
       terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, instr, False)
       stores = self.canonicalStores.get(terms)
-      nBytes = (self.accessWidth(instr) or 0) // 8
+      nBytes = (accessWidth(instr) or 0) // 8
       if (not stores) or (not nBytes):
          return
       M64 = CanonicalAddresses.M64

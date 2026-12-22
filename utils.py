@@ -5,7 +5,7 @@ from itertools import count
 from typing import Dict, Optional
 
 from microArchConfigs import MicroArchConfig
-from instructions import Instr, memWidth
+from instructions import Instr, accessWidth, memWidth
 from x64_lib import *
 
 
@@ -134,7 +134,7 @@ class CanonicalAddresses:
       if not self.loadValueNumbering:
          return
       terms, offset = address
-      for o in range(offset - 7, offset + max(1, (memWidth(instr.instrStr) or 64) // 8)):
+      for o in range(offset - 7, offset + max(1, (accessWidth(instr) or 64) // 8)):
          self.memValues.pop((terms, o % self.M64), None)
       width = movWidth(instr.instrStr, MOV_STORE)
       if width and instr.inputRegOperands:
@@ -394,11 +394,11 @@ class AppendRule:
                address = canonical.getAddress(m, instr, True)
                canonical.recordStore(address, instr)
                storeAddresses.add((a,) + address)
-               width = (memWidth(instr.instrStr) or 0) // 8
+               width = (accessWidth(instr) or 0) // 8
                movesByWidth = m.get('index') and ((m.get('scale') or 1) >= width) and not (m.get('base') and isPosition(startRegs[a][0]))
                for b, load in lastLoads.pop(address, {}).items():
                   if ((self.streams[a] == self.streams[b]) and (self.streams[a] not in records) and isPosition(self.streams[a])
-                        and ((memWidth(load.instrStr) or 0) // 8 < width) and (b in merged[a]) and not movesByWidth):
+                        and ((accessWidth(load) or 0) // 8 < width) and (b in merged[a]) and not movesByWidth):
                      self.loadsOfStore.setdefault(a, set()).add(b)
             canonical.finishInstr(instr)
       self.stores = set(a for a in self.loadsOfStore
@@ -429,7 +429,7 @@ def storeCommitCycles(instructions, rule):
          stores = [] # (terms, offset, size, stream)
          for instr in instructions:
             for memOp in instr.outputMemOperands:
-               size = (memWidth(instr.instrStr) or 0) // 8
+               size = (accessWidth(instr) or 0) // 8
                address = canonical.getAddress(memOp.memAddr, instr, True)
                canonical.recordStore(address, instr)
                if size:
