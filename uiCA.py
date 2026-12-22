@@ -559,7 +559,7 @@ class Renamer:
             else:
                if uop.prop.instr.uops or isinstance(uop, StackSyncUop):
                   if uop.prop.isStoreAddressUop:
-                     key = self.getStoreBufferKey(uop.prop.memAddr)
+                     key = self.getStoreBufferKey(uop.prop.memAddr, uop.prop.instr)
                      self.curStoreBufferEntry = StoreBufferEntry(key)
                      self.storeBufferEntryDict[key] = self.curStoreBufferEntry
                      sbe = self.curStoreBufferEntry
@@ -596,7 +596,7 @@ class Renamer:
                   # (e.g., PCMPESTRI with register operands on SNB/IVB, OUT, INS). Such a uop reads no store and gets no fast pointer
                   # chasing (it keeps the defaults of Uop).
                   if uop.prop.isLoadUop and (uop.prop.memAddr is not None):
-                     key = self.getStoreBufferKey(uop.prop.memAddr)
+                     key = self.getStoreBufferKey(uop.prop.memAddr, uop.prop.instr)
                      baseReg = uop.prop.memAddr.get('base')
                      baseEntry = self.renameDict.get(getCanonicalReg(baseReg)) if baseReg else None
                      baseInstr = baseEntry.renamedOp.uop.prop.instr if (baseEntry and baseEntry.renamedOp.uop) else None
@@ -829,11 +829,8 @@ class Renamer:
       else:
          uop.waitStore = store
 
-   def getStoreBufferKey(self, memAddr):
-      if memAddr is None:
-         return None
-      return (self.absValGen.getAbstractValueForReg(memAddr.get('base')), self.absValGen.getAbstractValueForReg(memAddr.get('index')),
-              memAddr.get('scale'), memAddr.get('disp'))
+   def getStoreBufferKey(self, memAddr, instr):
+      return None if (memAddr is None) else self.absValGen.getAddressKey(memAddr, instr)
 
 
 class FrontEnd:

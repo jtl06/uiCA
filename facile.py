@@ -173,15 +173,13 @@ def generateLatencyGraph(instructions: List[Instr], uArchConfig: MicroArchConfig
    nStores = 0
    nPrevRounds = 8 if canonicalAddr else 2 # a pointer that advances can read what was stored several iterations before
 
-   def getOpKey(op):
+   def getOpKey(op, instr):
       if isinstance(op, RegOperand):
          return getCanonicalReg(op.reg)
       elif isinstance(op, FlagOperand):
          return op.flags
       elif isinstance(op, MemOperand):
-         memAddr = op.memAddr
-         return (absValGen.getAbstractValueForReg(memAddr.get('base')), absValGen.getAbstractValueForReg(memAddr.get('index')),
-                  memAddr.get('scale'), memAddr.get('disp'))
+         return absValGen.getAddressKey(op.memAddr, instr)
       else:
          return None
 
@@ -207,13 +205,13 @@ def generateLatencyGraph(instructions: List[Instr], uArchConfig: MicroArchConfig
 
       for outOp in instr.outputRegOperands + instr.outputFlagOperands + instr.outputMemOperands:
          if curRound >= nPrevRounds - 2:
-            prevWriteToKey[getOpKey(outOp)] = (instr, outOp, fastPtrChasing, iteration)
+            prevWriteToKey[getOpKey(outOp, instr)] = (instr, outOp, fastPtrChasing, iteration)
          if canonicalAddr and isinstance(outOp, MemOperand):
             nStores += 1
             latestWrites[outOp] = nStores
             canonicalWrites[canonicalAddr.getAddress(outOp.memAddr, instr, True)] = (instr, outOp, fastPtrChasing, curRound, nStores)
          if isinstance(outOp, RegOperand):
-            absValGen.setAbstractValueForCurInstr(getOpKey(outOp), instr)
+            absValGen.setAbstractValueForCurInstr(getOpKey(outOp, instr), instr)
 
       absValGen.finishCurInstr()
       if canonicalAddr:
@@ -221,7 +219,7 @@ def generateLatencyGraph(instructions: List[Instr], uArchConfig: MicroArchConfig
 
    def getPrevWrite(instr, op):
       # the last write to the operand (instr, outOp, fastPtrChasing) and the number of iterations between the write and the read; None if there is none
-      prevWrite = prevWriteToKey.get(getOpKey(op))
+      prevWrite = prevWriteToKey.get(getOpKey(op, instr))
       distance = (0 if prevWrite[3] else 1) if prevWrite else None
       if canonicalAddr and isinstance(op, MemOperand):
          canonicalWrite = canonicalWrites.get(canonicalAddr.getAddress(op.memAddr, instr, False))
