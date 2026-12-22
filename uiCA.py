@@ -2051,8 +2051,6 @@ class Scheduler:
       # MicroArchConfig.portRankWindow, portRankEliminated: the ports with which a uop counts for the uops after it (None: it does not count)
       if not self.uArchConfig.portRankEliminated:
          return None if uop.eliminated else uop.prop.possiblePorts
-      if uop.eliminated and uop.prop.instr.movePortsNotInTable:
-         return None
       return uop.prop.possiblePorts or uop.prop.instr.eliminatedPorts
 
    def addNewUops(self, clock, newUops, issueSlots):

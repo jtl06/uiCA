@@ -45,8 +45,8 @@ class Instr:
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch
-   movePortsNotInTable = False # the instruction data has no ports for an eliminated move, i.e., for the case that it is executed
-   eliminatedPorts = None # zero idioms and additions computed by the renamer: the ports that they would have (see MicroArchConfig.portRankEliminated)
+   eliminatedPorts = None # zero idioms, additions computed by the renamer, and moves for which the instruction data has no ports: the ports that they
+                          # would have (see MicroArchConfig.portRankEliminated)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
                 lcpStall, implicitRSPChange, mayBeEliminated, complexDecoder, nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr,
@@ -441,7 +441,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   latData = dict(latData)
                   latData[(instrInputRegOperands[0][0], instrOutputRegOperands[0][0])] = 1
             movePortsNotInTable = mayBeEliminated and (not portData)
-            if uArchConfig.foldedNarrowMoveExecutes and movePortsNotInTable:
+            if uArchConfig.foldedNarrowMoveExecutes and movePortsNotInTable and (getRegSize(instrOutputRegOperands[0][1]) == 32):
                from instrData.uArchInfo import ALUPorts
                portData = {''.join(ALUPorts[uArchConfig.name]): 1}
             if (uArchConfig.renamerImmediateLimit and instrD['iform'].startswith('MOV_GPRv_IMMz') and (immediate is not None)
@@ -630,7 +630,6 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                                 nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr, isLoadSerializing, isStoreSerializing,
                                 macroFusibleWith)
             instruction.extraUops = perfData.get('extraUops')
-            instruction.movePortsNotInTable = movePortsNotInTable and not (uArchConfig.foldedNarrowMoveExecutes and getRegSize(instrOutputRegOperands[0][1]) == 32)
             if uArchConfig.branchPorts and instrD['category'] in ('COND_BR', 'UNCOND_BR') and portData:
                memPorts = uArchConfig.loadPorts + uArchConfig.storeAddrPorts + uArchConfig.storeDataPorts
                newPortData = {}
@@ -646,6 +645,9 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                   baseRegs = [m.get('base') for m in instrD['memOperands'].values() if m.get('base')]
                   if baseRegs:
                      instruction.foldedInputReg = getCanonicalReg(baseRegs[0])
+            if uArchConfig.portRankEliminated and movePortsNotInTable:
+               from instrData.uArchInfo import ALUPorts
+               instruction.eliminatedPorts = ['0', '1', '5'] if ('MM' in instrOutputRegOperands[0][1]) else ALUPorts[uArchConfig.name]
             if uArchConfig.portRankEliminated and (not uops) and (not mayBeEliminated):
                if instruction.foldedInputReg is not None:
                   from instrData.uArchInfo import ALUPorts
