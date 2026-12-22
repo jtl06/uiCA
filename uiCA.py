@@ -655,7 +655,9 @@ class Renamer:
                                          for op in prop.outputOperands])
                   inKeys, outKeys = prop.renameKeys
                   renameDict = self.renameDict
-                  foldedDelay = getFoldedInputDelay(prop.instr, self.uArchConfig) if self.uArchConfig.renameImmediateFolding else 0
+                  foldedDelay = 0 # (an address is never late)
+                  if self.uArchConfig.renameImmediateFolding and not (prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop):
+                     foldedDelay = getFoldedInputDelay(prop.instr, self.uArchConfig)
                   for inpOp, isPseudo, key in inKeys:
                      if isPseudo:
                         renOp = self.curInstrPseudoOpDict[inpOp]
