@@ -17,7 +17,8 @@ class MicroArchConfig:
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
-                zeroLatencyDestNotRead=False, wbMaxOvertakes=None):
+                zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
+                fastAddDelaysAllInputs=False):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -226,6 +227,9 @@ class MicroArchConfig:
       # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
       # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
       self.wbMaxOvertakes = wbMaxOvertakes
+      # fastAddBypassDelay: if True, a consumer that is not a fast FP add/sub gets all of its inputs that many cycles later when any of its
+      # register inputs was written by one (also if that value has been ready for long); if False, only the input that the add/sub wrote is late
+      self.fastAddDelaysAllInputs = fastAddDelaysAllInputs
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -862,3 +866,6 @@ MicroArchConfigs['ADL-P'].wbMaxOvertakes = 16
 # One additional cycle between an AES round and another vector operation, in both directions (perf, Core i7-12650H P-core: aesenc + pxor, paddd,
 # shufps or andps in a chain 6.0 cycles per pair, aesenc alone 3.0)
 MicroArchConfigs['ADL-P'].aesBypassDelay = 1
+# fastAddBypassDelay applies to all inputs of the consumer (perf, Core i7-12650H P-core: a chain of eight mulps, maxps or shufps whose second
+# operand was written once by an addps, up to 200 instructions earlier or before the loop, takes one cycle more per link: 40.0 instead of 32.0)
+MicroArchConfigs['ADL-P'].fastAddDelaysAllInputs = True

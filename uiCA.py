@@ -1578,6 +1578,7 @@ class Scheduler:
 
    def getReadyForDispatchCycle(self, clock, uop):
       opReadyCycle = -1
+      fastAddInput = False # MicroArchConfig.fastAddDelaysAllInputs
       for inpIdx, renInpOp in enumerate(uop.renamedInputOperands):
          r = renInpOp.getReadyCycle()
          if r is None:
@@ -1614,9 +1615,14 @@ class Scheduler:
             r += self.uArchConfig.aesBypassDelay
          if (self.uArchConfig.fastAddBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop)
                and (not uop.prop.isStoreDataUop) and isFastAdd(renInpOp.uop.prop.instr.instrStr) and not isFastAdd(uop.prop.instr.instrStr)):
-            r += self.uArchConfig.fastAddBypassDelay
+            if self.uArchConfig.fastAddDelaysAllInputs:
+               fastAddInput = True
+            else:
+               r += self.uArchConfig.fastAddBypassDelay
          if r > opReadyCycle:
             opReadyCycle = r
+      if fastAddInput:
+         opReadyCycle += self.uArchConfig.fastAddBypassDelay
 
       readyCycle = opReadyCycle
       if opReadyCycle < uop.fusedUop.issued + self.uArchConfig.issueDispatchDelay:
