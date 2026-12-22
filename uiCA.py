@@ -1073,7 +1073,7 @@ class Renamer:
       # MicroArchConfig.storeWriteBuffer: sets uop.blockingStore and uop.byteStores if the youngest store that wrote a byte of the load does not have all of
       # them. sbe: the store that the load would read from (isAppend: its first byte is the second one of that store)
       nBytes = (accessWidth(uop.prop.instr) or 0) // 8
-      if not nBytes:
+      if (not nBytes) or (not uop.prop.outputOperands): # (a prefetch does not wait for a value)
          return
       if isAppend:
          if uop.forwardFails:
