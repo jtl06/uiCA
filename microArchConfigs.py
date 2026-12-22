@@ -412,6 +412,9 @@ class MicroArchConfig:
       # if True: ADC and SBB with a memory destination and a register source add the register to the loaded value first and the carry flag after that, in two
       # uops (the value to store, and the flags), so the carry goes from one of them to the next in one cycle
       self.adcMemLateCarry = False
+      # if True: the second uop of a MUL, MULX or one-operand IMUL of 64 bits computes the high half (from the inputs of the first one, which writes only
+      # the low half)
+      self.mulHighSecondUop = False
 
    @property
    def rmwForwardDelay(self):
@@ -1251,3 +1254,6 @@ MicroArchConfigs['ICX'].intDividerPortCyclesBySize = (0, 0, 1)
 
 # ADC and SBB to memory read the carry late: chains through the carry flag take one cycle per instruction
 MicroArchConfigs['ICX'].adcMemLateCarry = True
+
+# The uop of a 64-bit MUL or MULX on port 5 writes the high half
+MicroArchConfigs['ICX'].mulHighSecondUop = True

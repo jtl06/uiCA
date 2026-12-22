@@ -2651,6 +2651,17 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             for latLevel in remainingLatClassLevels:
                nonMemUopProps[-1].inputOperands.extend(latClasses[latLevel])
 
+            if (uArchConfig.mulHighSecondUop and re.match(r'(MUL|MULX|IMUL) ', instr.instrStr) and (len(instr.outputRegOperands) == 2)
+                  and (len(nonMemPcs) == 2) and (nonMemUopProps[0] is baseUopProp) and (len(nonMemPcs[1]) == 1)):
+               # MicroArchConfig.mulHighSecondUop
+               low, high = sorted(instr.outputRegOperands, key=lambda op: baseUopLatencies[op])
+               if baseUopLatencies[low] != baseUopLatencies[high]:
+                  baseUopProp.outputOperands = [op for op in baseUopProp.outputOperands if op is not high]
+                  baseUopProp.latencies = {op: l for op, l in baseUopLatencies.items() if op is not high}
+                  nonMemUopProps[1].inputOperands = baseUopProp.inputOperands
+                  nonMemUopProps[1].outputOperands = [high]
+                  nonMemUopProps[1].latencies = {high: baseUopLatencies[high]}
+
       if (uArchConfig.adcMemLateCarry and re.match(r'(ADC|SBB)[ _]', instr.instrStr) and instr.outputMemOperands and instr.inputRegOperands
             and (len(nonMemPcs) == 3) and (len(loadPseudoOps) == 1) and (len(storePseudoOps) == 1)):
          # MicroArchConfig.adcMemLateCarry
