@@ -1202,3 +1202,6 @@ MicroArchConfigs['ADL-P'].memRenamingFoldedOnlyMov = True
 MicroArchConfigs['ADL-P'].idiomWritesFlags = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
+
+# Round 17, third part (perf, Xeon Gold 6314U). SHA256RNDS2 and SHA1RNDS4 share one unit: one of them every 3 cycles
+MicroArchConfigs['ICX'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
