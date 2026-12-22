@@ -1160,5 +1160,9 @@ MicroArchConfigs['ADL-P'].memRenamingNotFromVector = True
 MicroArchConfigs['ADL-P'].memRenamingExcluded = ('MOVSX', 'MOVSXD', 'ADC', 'ADCX', 'ADOX', 'SBB', 'CMOVB', 'CMOVBE', 'CMOVL', 'CMOVLE', 'CMOVNB', 'CMOVNBE',
    'CMOVNL', 'CMOVNLE', 'CMOVNO', 'CMOVNP', 'CMOVNS', 'CMOVNZ', 'CMOVO', 'CMOVP', 'CMOVS', 'CMOVZ', 'ANDN', 'BEXTR', 'BLSI', 'BLSMSK', 'BLSR', 'BZHI', 'MULX',
    'PDEP', 'PEXT', 'RORX', 'SARX', 'SHLX', 'SHRX')
+# Memory renaming needs an address without an index register, also if load and store are written alike; a displacement alone is served, too (perf, Core
+# i7-12650H P-core, round 17)
+MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'noIndex'
+MicroArchConfigs['ADL-P'].memRenamingRulesForAll = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13

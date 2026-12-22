@@ -506,6 +506,8 @@ def mayBeMemRenamed(uArchConfig: MicroArchConfig, load: Instr, loadAddr: Dict, s
    forms = uArchConfig.memRenamingAddressForms
    if (forms == 'baseDisp') and any(m.get('index') or (m.get('base') in (None, 'RIP')) for m in (loadAddr, storeAddr)):
       return False
+   if (forms == 'noIndex') and any(m.get('index') or (m.get('base') == 'RIP') for m in (loadAddr, storeAddr)):
+      return False
    if (forms == 'noIndexedRMW') and load.outputMemOperands and loadAddr.get('index'):
       return False
    if uArchConfig.memRenamingLatestStore and (not isLatestStore):
