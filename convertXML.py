@@ -594,7 +594,7 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
 
    if wideningMul:
       perfData['extraUops'] = 'mul'
-   elif vecIn and gprOut and (not memW) and ('MOVMSK' not in iclass):
+   elif vecIn and gprOut and (not memW):
       perfData['extraUops'] = 'move'
    isRegMove = (('MOV' in instrString) and (not memOps) and (macroOps == 1) and (len(nonSuppressedOps) == 2) and latCycles and (max(latCycles) == 0)
                    and all(o.attrib.get('type') == 'reg' for o in nonSuppressedOps))
