@@ -50,6 +50,7 @@ class Instr:
    endOffset = 0 # the same, relative to the start of the block
    storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
+   isRenamedZeroIdiom = False # AMD: see MicroArchConfig.gmZeroIdiomNoPort
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch
    eliminatedPorts = None # zero idioms, additions computed by the renamer, and moves for which the instruction data has no ports: the ports that they
@@ -378,7 +379,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                gpr = lambda k: ops[int(k[3:])].startswith('R')
                latData = {k: (v if (len(k) == 2 and k[0].startswith('REG') and k[1].startswith('REG') and gpr(k[0]) != gpr(k[1])) else l)
                           for k, l in latData.items()}
-            if sameReg and (instrData['string'].split(' ')[0] in uArchConfig.gmZeroIdiomNoPort):
+            if sameReg and (not uArchConfig.isAMD) and (instrData['string'].split(' ')[0] in uArchConfig.gmZeroIdiomNoPort):
                uops = 0; portData = {} # MicroArchConfig.gmZeroIdiomNoPort
             if sameReg:
                uops = perfData.get('uops_SR', uops)
@@ -401,6 +402,12 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                complexDecoder = perfData.get('complDec_I', complexDecoder)
                nAvailableSimpleDecoders = perfData.get('sDec_I', nAvailableSimpleDecoders)
                TP = perfData.get('TP_I', TP)
+            # MicroArchConfig.gmZeroIdiomNoPort on AMD: all vector sources are the same register, the destination may be another one
+            vecSources = [r for n, r in instrD['regOperands'].items() if ('MM' in r) and ('R' in instrD['rw'][n])]
+            isRenamedZeroIdiom = bool(uArchConfig.isAMD and (instrData['string'].split(' ')[0] in uArchConfig.gmZeroIdiomNoPort)
+                                      and (not instrD['memOperands']) and (len(vecSources) > 1) and (len(set(vecSources)) == 1))
+            if isRenamedZeroIdiom:
+               uops = 0; portData = {}
 
             mnem = instrData['string'].split(' ')[0].split('_')[0]
             movssDest = None
@@ -655,6 +662,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                                 nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr, isLoadSerializing, isStoreSerializing,
                                 macroFusibleWith)
             instruction.extraUops = perfData.get('extraUops')
+            instruction.isRenamedZeroIdiom = isRenamedZeroIdiom
             if uArchConfig.branchPorts and instrD['category'] in ('COND_BR', 'UNCOND_BR') and portData:
                memPorts = uArchConfig.loadPorts + uArchConfig.storeAddrPorts + uArchConfig.storeDataPorts
                newPortData = {}

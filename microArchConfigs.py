@@ -164,7 +164,8 @@ class MicroArchConfig:
       self.wbLatClasses = wbLatClasses
       self.wbGprOnly = wbGprOnly # only uops with a general-purpose register result take part in the write-back conflicts
       self.wbFmaOnly = wbFmaOnly
-      self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port
+      self.gmZeroIdiomNoPort = gmZeroIdiomNoPort # mnemonics whose same-register forms take no execution port (AMD: also if only the
+                                                   # sources are the same register)
       # if > 0: legacy MOVSS/MOVSD between two vector registers read their destination (they keep its upper part) with this latency
       self.movssMergeLatency = movssMergeLatency
       self.scalarMoveIntDomain = scalarMoveIntDomain
@@ -1092,6 +1093,10 @@ MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
+# perf, Ryzen 7 7735U (round 17): these forms with the same register as both sources take a macro-op, but no FP port and no vector register, also if they
+# write another register
+MicroArchConfigs['ZEN3'].gmZeroIdiomNoPort = ('VPXOR', 'VXORPS', 'VXORPD', 'VPANDN', 'VANDNPS', 'VANDNPD', 'VPSUBB', 'VPSUBW', 'VPSUBD', 'VPSUBQ',
+                                              'VPCMPGTB', 'VPCMPGTW', 'VPCMPGTD', 'VPCMPGTQ')
 # perf, Ryzen 7 7735U (round 17): the width of the store counts, not that of the destination of the load
 MicroArchConfigs['ZEN3'].wideStoreForwardDelay = 1
 MicroArchConfigs['ZEN3'].storeDataFinish = 1
