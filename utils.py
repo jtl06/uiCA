@@ -1,5 +1,5 @@
 import re
-from collections import namedtuple
+from collections import Counter, namedtuple
 from functools import lru_cache
 from itertools import count
 from typing import Dict, Optional
@@ -285,6 +285,32 @@ class CanonicalAddresses:
       return self.__truncate(value) if (size == 32) else value
 
 
+def addressStreams(instructions):
+   # The stream of each memory operand (by its id): the registers at the start of an iteration on which its address depends through registers, without
+   # a load in between, in this or a later iteration (with 'add rsi, rcx' in the loop, [rsi] and [rsi+rcx] are the same stream).
+   def names(ops):
+      regs = [op.reg for op in ops if hasattr(op, 'reg')]
+      for op in ops:
+         if hasattr(op, 'memAddr'): # the address of LEA
+            regs += [r for r in (op.memAddr.get('base'), op.memAddr.get('index')) if r]
+      return [getCanonicalReg(r) for r in regs]
+   def get(regs):
+      return frozenset().union(*[state.get(r, frozenset((r,))) for r in regs])
+   state = {} # register -> registers at the start of an iteration
+   while True:
+      start = dict(state)
+      streams = {}
+      for instr in instructions:
+         for memOp in instr.inputMemOperands + instr.outputMemOperands:
+            streams[id(memOp)] = get(names([memOp]))
+         value = get(names(instr.inputRegOperands + instr.agenOperands))
+         for r in names(instr.outputRegOperands):
+            state[r] = value
+      state = {r: v | start.get(r, frozenset((r,))) for r, v in state.items()}
+      if state == start:
+         return streams
+
+
 def storeCommitCycles(instructions, rule):
    # MicroArchConfig.storeCommitRule = (block size, unit, window, delay): the cycles per iteration that the stores of a loop need to leave the
    # store queue. Stores leave it in program order, one run per cycle; a run is a sequence of consecutive stores to one aligned block. A
@@ -294,14 +320,18 @@ def storeCommitCycles(instructions, rule):
    # The addresses are those of CanonicalAddresses, followed over several iterations (also through pointers that are kept in memory); addresses
    # with different terms are different blocks. The unknown terms are assumed to be multiples of 8 (or to align the widest store with these
    # terms in the first iteration, if its offset is not), with the alignment to the block for which the stores take the fewest cycles.
+   # A run is partial if it writes some, but not all bytes of an aligned unit. No load starts in the cycles from the run before a partial run up to the
+   # partial run, so the loads (3 per cycle) need the remaining cycles. A partial run through a pointer that advances by an unknown amount may be
+   # in the same block as the run before it, if that one is from the same stream (see addressStreams); it then blocks no loads.
    from math import gcd
    block, unit, window, delay = rule
+   streams = addressStreams(instructions)
 
    def follow(nIterations):
       canonical = CanonicalAddresses('diff', True)
       iterations = []
       for _ in range(nIterations):
-         stores = [] # (terms, offset, size)
+         stores = [] # (terms, offset, size, stream)
          for instr in instructions:
             for memOp in instr.outputMemOperands:
                size = (memWidth(instr.instrStr) or 0) // 8
@@ -309,7 +339,7 @@ def storeCommitCycles(instructions, rule):
                canonical.recordStore(address, instr)
                if size:
                   offset = address[1] - (canonical.M64 if address[1] >= canonical.M64 // 2 else 0)
-                  stores.append((address[0], offset, size))
+                  stores.append((address[0], offset, size, streams[id(memOp)]))
             canonical.finishInstr(instr)
          iterations.append(stores)
       return iterations
@@ -325,17 +355,23 @@ def storeCommitCycles(instructions, rule):
    period = max(block // step, 2)
    iterations = follow(2 * period + 2)
    warmup = period + 2
+   repeated = set(s[0] for s in iterations[0]) & set(s[0] for s in iterations[1])
+   # the terms of pointers that advance by a known amount: they occur in more than one iteration
+   known = set(t for t, n in Counter(t for stores in iterations for t in set(s[0] for s in stores)).items() if n > 1)
 
    def cycles(start):
+      # cycles per iteration for the stores, and those in which no load starts
       time = begin = 0
+      blocked = blockedBegin = 0
       written = {} # (terms, unit) -> cycle
       key = previousKey = None
+      stream = previousStream = None
       runBytes = set()
       wide = False
       for it, stores in enumerate(iterations):
          if it == warmup:
-            begin = time
-         for terms, offset, size in stores:
+            begin, blockedBegin = time, blocked
+         for terms, offset, size, storeStream in stores:
             address = start.get(terms, 0) + offset
             end = address + size
             while address < end:
@@ -349,31 +385,34 @@ def storeCommitCycles(instructions, rule):
                      nextTime = time + 1
                      if key != previousKey and any(n < unit and nextTime - written.get((key[0], u), -window) < window for u, n in units.items()):
                         nextTime = time + delay
+                     if any(n < unit for n in units.values()) and ((key[0] in known) or (stream != previousStream)):
+                        blocked += nextTime - time
                      time = nextTime
                      for u in units:
                         written[(key[0], u)] = time
-                     previousKey = key
-                  key = newKey
+                     previousKey, previousStream = key, stream
+                  key, stream = newKey, storeStream
                   runBytes = set()
                   wide = (size >= block)
                runBytes.update(range(address, partEnd))
                address = partEnd
-      return (time - begin) / float(len(iterations) - warmup)
+      n = float(len(iterations) - warmup)
+      return (time - begin) / n, (blocked - blockedBegin) / n
 
    nStores = len(iterations[0])
    start = {}
-   best = cycles(start)
-   repeated = set(s[0] for s in iterations[0]) & set(s[0] for s in iterations[1])
+   best, blocked = cycles(start)
    for terms in dict.fromkeys(s[0] for s in iterations[0] if s[0] in repeated):
       widest = max((s for s in iterations[0] if s[0] == terms), key=lambda s: s[2])
       for r in range(-widest[1] % min(widest[2], 8), block, 8):
          if best <= nStores / 2.0:
             break
-         c = cycles({**start, terms: r})
+         c, b = cycles({**start, terms: r})
          if c < best:
-            best = c
+            best, blocked = c, b
             start[terms] = r
-   return best
+   nLoads = sum(len(instr.inputMemOperands) for instr in instructions)
+   return max(best, blocked + nLoads / 3.0) if blocked else best
 
 
 def mayBeMemRenamed(uArchConfig: MicroArchConfig, load: Instr, loadAddr: Dict, storeAddr: Dict, isLatestStore, nStoresBetween):
