@@ -586,6 +586,17 @@ class FrontEnd:
       self.LSDUnrollCount = 1
       self.nextLSDDelivery = 0 # MicroArchConfig.lsdLineDelivery
 
+      # loops that do not fit in the op cache (see MicroArchConfig.opCacheSets): where each iteration switches to the decoders; empty: never
+      self.opCacheMissPoints = []
+      self.opCacheHits = None # number of instructions before the switch that are still to be delivered in this iteration (None: no switch)
+      self.fetchedBytes = 0 # code bytes that the decoders have available
+      self.lastDecodeClock = 0
+      if uArchConfig.opCacheSets and (not unroll):
+         self.opCacheRound = deque(self.newRound())
+         self.opCacheMissPoints = opCacheMissPoints(self.opCacheRound, uArchConfig)
+         if self.opCacheMissPoints:
+            self.opCacheHits = self.opCacheMissPoints[0]
+
       if simpleFrontEnd:
          self.uopSource = None
       else:
@@ -672,7 +683,9 @@ class FrontEnd:
          self.microcodeBusyCycles -= 1
       elif (self.uopSource is None) and self.uArchConfig.opCacheEntryOps:
          # one op cache entry per cycle (see MicroArchConfig.opCacheEntryOps); an instruction's macro-ops are not split between entries
-         if len(self.IDQ) + self.uArchConfig.opCacheEntryOps <= self.uArchConfig.IDQWidth:
+         if self.opCacheMissPoints and (self.startOpCacheRound() == 0):
+            self.decodeOpCacheMiss(clock)
+         elif len(self.IDQ) + self.uArchConfig.opCacheEntryOps <= self.uArchConfig.IDQWidth:
             nOps = 0
             nFields = 0
             entryWindow = None
@@ -695,6 +708,10 @@ class FrontEnd:
                if entryWindow is None:
                   entryWindow = window
                self.opCacheRound.popleft()
+               if self.opCacheHits is not None:
+                  self.opCacheHits -= 1
+                  self.fetchedBytes = 0
+                  self.lastDecodeClock = clock
                self.allGeneratedInstrInstances.append(instrI)
                for lamUop in instrI.uops:
                   self.addStackSyncUop(clock, lamUop.getUnfusedUops()[0])
@@ -707,8 +724,8 @@ class FrontEnd:
                   self.microcodeBusyCycles = -(-len(instrI.uops) // self.uArchConfig.microcodeWidth) - 1
                   self.afterMicrocode = bool(self.uArchConfig.microcodeNextEntryOps)
                   break
-               if not self.opCacheRound:
-                  break # the entry ends at the end of the loop
+               if (not self.opCacheRound) or (self.opCacheHits == 0):
+                  break # the entry ends at the end of the loop and where the front end switches to the decoders
       elif self.uopSource is None:
          while len(self.IDQ) < self.uArchConfig.issueWidth:
             for instrI in next(self.cacheBlockGenerator):
@@ -782,6 +799,37 @@ class FrontEnd:
       # see MicroArchConfig.opCacheEntryFields: fields in an entry with nOps macro-ops; each unused op slot holds two more fields
       c = self.uArchConfig
       return min(c.opCacheMaxFields, c.opCacheEntryFields + 2 * (c.opCacheEntryOps - nOps))
+
+   # For loops that do not fit in the op cache. Starts the next iteration if the current one is complete, and returns the number of instructions
+   # that are still to be delivered from the op cache (None: all).
+   def startOpCacheRound(self):
+      if not self.opCacheRound:
+         self.opCacheHits = self.opCacheMissPoints[self.opCacheRnd % len(self.opCacheMissPoints)]
+         self.opCacheRound = deque(self.newRound())
+      return self.opCacheHits
+
+   # Delivers the next instructions of a loop that does not fit in the op cache from the decoders (see MicroArchConfig.decodeInstrs).
+   def decodeOpCacheMiss(self, clock):
+      c = self.uArchConfig
+      self.fetchedBytes = min(2 * c.decodeBytes, self.fetchedBytes + c.decodeBytes * (clock - self.lastDecodeClock))
+      self.lastDecodeClock = clock
+      for n in range(c.decodeInstrs):
+         instrI = self.opCacheRound[0]
+         nBytes = len(instrI.instr.opcode) // 2
+         if (nBytes > self.fetchedBytes) or (n and (nBytes > c.decodeLongInstrBytes)):
+            return
+         self.fetchedBytes -= nBytes
+         self.opCacheRound.popleft()
+         self.allGeneratedInstrInstances.append(instrI)
+         for lamUop in instrI.uops:
+            self.addStackSyncUop(clock, lamUop.getUnfusedUops()[0])
+            self.IDQ.append(lamUop)
+            lamUop.addedToIDQ = clock
+         if c.microcodeOps and (len(instrI.uops) > c.microcodeOps):
+            self.microcodeBusyCycles = -(-len(instrI.uops) // c.microcodeWidth) - 1
+            return
+         if not self.opCacheRound:
+            return
 
    def newRound(self):
       instrIs = []
@@ -1836,6 +1884,63 @@ def computeUopGrouping(instr, uArchConfig: MicroArchConfig):
    return laminatedDomainUops
 
 
+# AMD: the points at which the front end leaves the op cache, for a loop that does not fit (see MicroArchConfig.opCacheSets). Returns a list
+# with one element per iteration of the steady state's repeating pattern: the index (in instrInstances, those of one iteration) of the first
+# instruction that comes from the decoders, or None if the whole iteration hits. An empty list means that the loop fits.
+def opCacheMissPoints(instrInstances, uArchConfig: MicroArchConfig):
+   entries = [] # (set, index of the first instruction)
+   curSlots = curFields = 0
+   for i, instrI in enumerate(instrInstances):
+      slots, fields = opCacheSlotsAndFields(instrI)
+      if (not entries) or (curSlots + slots + max(0, -(-(curFields + fields - 4) // 2)) > uArchConfig.opCacheEntryOps):
+         entries.append(((instrI.address // 64) % uArchConfig.opCacheSets, i))
+         curSlots = curFields = 0
+      curSlots += slots
+      curFields += fields
+
+   if max(Counter(s for s, _ in entries).values()) <= uArchConfig.opCacheWays:
+      return []
+
+   cache = {s: [] for s, _ in entries} # for each set: the entries that it holds, least recently used first
+   missPoints = []
+   seen = {}
+   while True:
+      state = tuple(tuple(c) for c in cache.values())
+      if state in seen:
+         return missPoints[seen[state]:]
+      seen[state] = len(missPoints)
+      missPoint = None
+      nFills = 0
+      for s, i in entries:
+         hit = (i in cache[s])
+         if (not hit) and (missPoint is None):
+            missPoint = i
+         if missPoint is not None:
+            if nFills == uArchConfig.opCacheFillEntries:
+               break
+            nFills += 1
+         if hit:
+            cache[s].remove(i)
+         elif len(cache[s]) == uArchConfig.opCacheWays:
+            cache[s].pop(0)
+         cache[s].append(i)
+      missPoints.append(missPoint)
+
+
+# op slots and 32-bit fields that an instruction takes in an op-cache entry (see MicroArchConfig.opCacheSets)
+def opCacheSlotsAndFields(instrI):
+   instr = instrI.instr
+   if instr.macroFusedWithPrevInstr:
+      return 0, 1
+   is64BitImm = ('I64' in instr.instrStr)
+   isRMW = bool(instr.inputMemOperands and instr.outputMemOperands)
+   isIndexedGPRStore = (any(op.memAddr.get('index') for op in instr.outputMemOperands)
+                        and all(getCanonicalReg(op.reg) in GPRegs for op in instr.inputRegOperands))
+   slots = 2 if (isRMW or isIndexedGPRStore) else min(2, len(instrI.uops))
+   fields = 0 if instr.instrStr.startswith('NOP') else instr.opCacheFields + is64BitImm + instr.isBranchInstr
+   return slots, fields
+
+
 def split64ByteBlockTo16ByteBlocks(cacheBlock):
    return [[ii for ii in cacheBlock if b*16 <= ii.address % 64 < (b+1)*16 ] for b in range(0,4)]
 
@@ -2463,6 +2568,10 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    perfEvents: Dict[int, Dict[str, int]] = {}
    unroll = (not instructions[-1].isBranchInstr)
    frontEnd = FrontEnd(instructions, rb, scheduler, uArchConfig, unroll, alignmentOffset, initPolicy, perfEvents, simpleFrontEnd)
+   # a loop that does not fit in the op cache repeats every opCachePeriod iterations; the throughput is measured over a multiple of it
+   opCachePeriod = len(frontEnd.opCacheMissPoints)
+   if opCachePeriod:
+      minIterations = max(minIterations, 2 * opCachePeriod + 4)
 
    clock = 0
    rnd = 0
@@ -2493,6 +2602,9 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
          if uopsForRound[firstRelevantRound][lastApplicableInstr][-1].retireIdx == uopsForRound[rnd][lastApplicableInstr][-1].retireIdx:
             lastRelevantRound = rnd
             break
+
+   if opCachePeriod and (lastRelevantRound - firstRelevantRound >= opCachePeriod):
+      lastRelevantRound -= (lastRelevantRound - firstRelevantRound) % opCachePeriod
 
    uopsForRelRound = uopsForRound[firstRelevantRound:(lastRelevantRound+1)]
 

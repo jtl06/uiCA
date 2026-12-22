@@ -126,6 +126,15 @@ class MicroArchConfig:
       self.opCacheEntryOps = opCacheEntryOps
       self.opCacheMaxFields = opCacheMaxFields
       self.opCacheEntryFields = opCacheEntryFields # if > 0: maximum number of immediate and displacement fields in an op cache entry
+      # AMD: capacity of the op cache: number of sets (None: every loop fits), entries per set, and the number of entries that are written after
+      # an iteration has missed (see opCacheMissPoints in uiCA.py). Code that misses comes from the decoders: up to decodeInstrs instructions
+      # and decodeBytes bytes per cycle; an instruction longer than decodeLongInstrBytes is only decoded as the first one of a cycle
+      self.opCacheSets = None
+      self.opCacheWays = 8
+      self.opCacheFillEntries = 0
+      self.decodeInstrs = 4
+      self.decodeBytes = 16
+      self.decodeLongInstrBytes = 8
       self.dataFrom = dataFrom # use the instruction data of this microarchitecture (convertXML.py copies it)
       # if > 0: a load that crosses a 64-byte line occupies its load port for this many cycles (only where the addresses of the loop make
       # the crossing knowable, see splitLoadPatterns in instructions.py)
@@ -820,6 +829,18 @@ for cpu in ('ICX', 'ZEN3', 'ADL-P', 'ADL-E'):
 MicroArchConfigs['ZEN3'].memRenamingLatestStore = True
 MicroArchConfigs['ZEN3'].memRenamingMaxStores = 15
 MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
+# Loops that do not fit in the op cache (perf, Ryzen 7 7735U, op-cache miss counter 0x28F umask 4, about 1,500 generated straight-line bodies
+# of up to 30 KB): 64 sets of 8 entries, the set is the 64-byte line of the entry's first byte, least recently used entries are replaced.
+# In long straight-line code an entry continues into the next line. It holds at most 8 slots, and each two 32-bit fields beyond 4 cost one slot
+# (immediate, displacement and branch target: 1 field each, 64-bit immediate: 2); an instruction takes 1 slot per macro-op, at most 2, and 2 if
+# it reads and writes memory or is an indexed store of a general-purpose register. An iteration runs from the op cache up to the first entry
+# that misses; everything after it, up to the taken loop branch, comes from the decoders, whether it is cached or not. Only the first 127
+# entries after the miss are written, so the point of the first miss moves from iteration to iteration in a short pattern. The number of
+# lines that miss is within 3 % or 3 lines for 447 of 480 mixed bodies, and 478 are right about whether the body fits.
+# Decoders (bodies of 1- to 12-byte instructions): 4 instructions per cycle (cmp + jcc: two), 16 bytes per cycle; 10-byte movabs: 1 per cycle.
+# A switch and back costs no cycles that the queue in front of dispatch does not hide (an extra one: -4 to -9 cycles); not modeled.
+MicroArchConfigs['ZEN3'].opCacheSets = 64
+MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
 MicroArchConfigs['ADL-E'].memRenamingLatestStore = True

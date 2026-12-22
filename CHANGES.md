@@ -384,6 +384,40 @@ Not modeled:
 - pairing of stores on ports 4 and 9 still compares the operands one by one;
 - a matched store never expires, and the tables grow by one entry per executed store, as the old one did.
 
+### Loops that do not fit in the ZEN3 op cache (`zen3-opcache`)
+
+ZEN3 treated every loop as if it fit in the op cache. Rules from about 1,500 generated straight-line bodies of up to 30 KB (perf, Ryzen 7
+7735U, op-cache miss event 0x28F umask 4), written down before the first prediction of a real loop (corrected once after it, from probes:
+a 64-bit immediate takes one slot, not two; Keccak went from 1378.3 to 1367.0):
+
+- 64 sets of 8 entries; an entry belongs to the set of the 64-byte line of its first byte; least recently used entries are replaced. In long
+  straight-line code entries continue across lines. An entry holds at most 8 slots, and each two 32-bit fields beyond 4 cost one slot.
+- An iteration runs from the op cache up to the first entry that misses. Everything after it, up to the taken loop branch, is decoded, cached
+  or not: one overfull set of 64 is enough. Only the first 127 entries after the miss are written, so the point of the miss moves in a pattern
+  of 2 to 10 iterations.
+- Decoders: 4 instructions (cmp + jcc: two) and 16 bytes per cycle; an instruction longer than 8 bytes only as the first one of a cycle.
+  Switching is free as far as measured: one more switch per iteration (a taken `jmp` in the body) takes 4 to 9 cycles less than the sum of
+  the two rates.
+
+`opCacheMissPoints` in `uiCA.py` computes the pattern once per loop (`opCacheSets`, `opCacheWays`, `opCacheFillEntries`); `decodeOpCacheMiss`
+delivers what misses (`decodeInstrs`, `decodeBytes`, `decodeLongInstrBytes`). Off for all other CPUs. The simulation runs at least two
+patterns, and the throughput is taken over whole patterns.
+
+| Development loop | Lines that miss per iteration, measured / predicted | Cycles, measured | Before | After |
+|---|---:|---:|---:|---:|
+| xkcp clang -O2 `keccakf1600_absorb168` | 265 / 257 | 1394.8 | 1007.5 (-28 %) | 1367.0 (-2 %) |
+| boosthash2 clang -O2 `sha256` | 102 / 102 | 762.3 | 622.5 (-18 %) | 754.0 (-1 %) |
+
+Of the 1,180 development loops these two (of 961 with a ZEN3 measurement) and six without one change; the detailed output of all others is
+identical. Four of the six, measured afterwards: pqclean `sha256_blocks` 761 (749.7), bitcoin `sha256` 727 (720.0), xkcp `absorb136` 1356
+(1378.3), xkcp -O3 -v3 `absorb168` 1152 (1150.3).
+
+Not modeled: return to the op cache at a taken jump inside the body, the L1 instruction cache, a busy SMT sibling. `shld` with an immediate
+takes one slot, not two. A loop that fits still misses each time it is entered by falling through from the code before it: the first
+iteration is packed into different entries (probes: about 400 lines per entry of a loop of 176 lines, 2 to 20 if it is entered by a jump).
+This is the likely cause of the few misses of hacl `chacha20` (14 lines per iteration at 65 iterations per call) and the SHA-256 loops that
+fit (5 lines).
+
 ## 3. Validation harness (`microbench/`)
 
 - `microbench/fuzz/`: random-loop generator, perf measurement, scoring (`fuzz_report.py`), held-out sets.
