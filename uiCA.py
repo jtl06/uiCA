@@ -1223,6 +1223,19 @@ class ReorderBuffer:
                uop.executed = clock
 
 
+def sameLineFoldedOffsets(addr1, addr2):
+   # MicroArchConfig.storePairFoldedOffsets: addresses (base, index, scale, disp) with abstract register values (base, offset)
+   if ((addr1[0] is None) != (addr2[0] is None)) or ((addr1[1] is None) != (addr2[1] is None)) or (addr1[2] != addr2[2]):
+      return False
+   if (addr1[0] is not None) and (addr1[0].base != addr2[0].base):
+      return False
+   if (addr1[1] is not None) and (addr1[1].base != addr2[1].base):
+      return False
+   def eff(a):
+      return (a[3] or 0) + (a[0].offset if a[0] is not None else 0) + (a[1].offset * (a[2] or 1) if a[1] is not None else 0)
+   return abs(eff(addr1) - eff(addr2)) < 64
+
+
 # 256-bit operations that take part in MicroArchConfig.vecMemBudget: uops on ports 0, 1 and 5 with a latency of 1; tests and moves of masks to
 # general-purpose registers; and single-source operations with a latency of 1 whose memory form has only an upper bound in the data
 BUDGET_OP_RE = re.compile(r'V(PABS[BWD]|PSHUF(D|HW|LW)|PERMILP[SD]|MOVS[HL]DUP|MOVDDUP|PTEST|TESTP[SD]|PMOVMSKB|MOVMSKP[SD])[ _]')
@@ -1331,8 +1344,12 @@ class Scheduler:
          addr4 = uop4.storeBufferEntry.abstractAddress
          addr9 = uop9.storeBufferEntry.abstractAddress
          # (an address without a displacement, e.g. the stack slot of PUSH m, has the displacement None: 0)
-         if addr4 and addr9 and ((addr4[0] != addr9[0]) or (addr4[1] != addr9[1]) or (addr4[2] != addr9[2])
-                                 or (abs((addr4[3] or 0) - (addr9[3] or 0)) >= 64)):
+         if self.uArchConfig.storePairFoldedOffsets:
+            differentLines = addr4 and addr9 and (not sameLineFoldedOffsets(addr4, addr9))
+         else:
+            differentLines = addr4 and addr9 and ((addr4[0] != addr9[0]) or (addr4[1] != addr9[1]) or (addr4[2] != addr9[2])
+                                                  or (abs((addr4[3] or 0) - (addr9[3] or 0)) >= 64))
+         if differentLines:
             if uop4.idx <= uop9.idx:
                applicablePorts.remove('9')
             else:

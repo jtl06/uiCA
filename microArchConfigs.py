@@ -19,7 +19,7 @@ class MicroArchConfig:
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
-                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None):
+                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -249,6 +249,9 @@ class MicroArchConfig:
       # if set (with takenBranchPort): when two iterations of a loop are issued in the same cycle, the uop of the second branch uses this port
       # if fewer uops wait for it than for takenBranchPort
       self.secondTakenBranchPort = secondTakenBranchPort
+      # if True, two stores through registers whose abstract values differ only by renamer-known offsets (e.g. an index advanced by a folded add)
+      # count as one line for pairing (ports 4 and 9) when their effective displacements are less than 64 bytes apart
+      self.storePairFoldedOffsets = storePairFoldedOffsets
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -907,3 +910,6 @@ MicroArchConfigs['ADL-P'].memBudgetWeights = (100, 120)
 # this 1.00; one of 2 fused uops 0.50, model with this 0.67); the loop buffer holds 9 copies of a loop of up to 8 uops
 MicroArchConfigs['ADL-P'].secondTakenBranchPort = '0'
 MicroArchConfigs['ADL-P'].LSDUnrolling = {**MicroArchConfigs['ADL-P'].LSDUnrolling, **{n: 9 for n in range(1, 9)}}
+# Stores of consecutive iterations through a folded index or pointer pair on ports 4 and 9 (perf, Core i7-12650H P-core: one load and store
+# of 32 bytes per iteration with 'add rax, 32' 0.67 to 0.74 cycles, 1.00 without this; three stores of 8 bytes 1.63, 2.00 without, 1.50 with)
+MicroArchConfigs['ADL-P'].storePairFoldedOffsets = True
