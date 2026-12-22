@@ -1121,7 +1121,7 @@ MicroArchConfigs['ADL-P'].DSBSetRetain = 1
 # Port of a uop with several possible ports (perf, Core i7-12650H P-core and Xeon Gold 6314U, round 17: port counters after LFENCE and a chain that
 # keeps all uops waiting; exact port counts of 956 of 956 and 914 of 936 loops, before 364 and 412): the rule of the last two slots of the issue group
 # had to be replaced. A window of 1 or 3 slots, or uops with overlapping ports, fit at most 40 % of the loops. Eliminated instructions count on both
-# CPUs in every loop where it matters (41 of 41, 34 of 34); on ICX the development loops lose with it, so it is off there.
+# CPUs in every loop where it matters (41 of 41, 34 of 34); for ICX see below.
 MicroArchConfigs['ICX'].portRankWindow = 2
 MicroArchConfigs['ADL-P'].portRankWindow = 2
 MicroArchConfigs['ADL-P'].portRankEliminated = True
@@ -1275,3 +1275,6 @@ MicroArchConfigs['ICX'].zmmPortsKeepOrder = True
 
 # Zero idioms write the flags without a uop ('xor eax, eax; adc rbx, rcx' does not continue a carry chain: 4.00 cycles, 8.00 without this)
 MicroArchConfigs['ICX'].idiomWritesFlags = True
+
+# Eliminated moves and zero idioms count for the port rank (port counters behind LFENCE: 232 of 251 groups in which it matters; NOPs do not count)
+MicroArchConfigs['ICX'].portRankEliminated = True

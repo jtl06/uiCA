@@ -677,7 +677,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                if instruction.foldedInputReg is not None:
                   from instrData.uArchInfo import ALUPorts
                   instruction.eliminatedPorts = ALUPorts[uArchConfig.name]
-               elif sameReg and perfData.get('ports'):
+               elif sameReg and (sum(perfData.get('ports', {}).values()) == 1):
                   instruction.eliminatedPorts = list(next(iter(perfData['ports'])))
             if uArchConfig.memoryRenaming == 'data':
                instruction.memRenaming = bool(perfData.get('memRename'))
