@@ -195,6 +195,10 @@ AMD_WIDENING_MUL_ALU_UOPS = ('ad', 'ad', 'abcd', 'abcd')
 # perf, Ryzen 7 7735U (round 17, 400 probes): a load that sign-extends, or that writes an 8- or 16-bit register, also takes an ALU slot (any ALU): n of
 # them next to k LEA and dec/jnz (k + 1 + n) / 4 cycles (n = 4: k = 2: 1.75, k = 7: 3.00; as MOVZX to 32 bits, which takes none, 1.33 and 2.00)
 AMD_NARROW_LOAD_RE = re.compile(r'^(MOVSXD? \(R\w+, M|(MOV|MOVZX) \(R(8|16)\w*, M)')
+# perf, Ryzen 7 7735U (round 17, 300 probes): the other 3-cycle instructions of ALU1 (IMUL with two or three operands, CRC32, PDEP, PEXT) take
+# one more slot on any ALU, if ALU1 is not the bottleneck (see instructions.py): n groups of IMUL and four dependent ADD/XOR with dec/jnz take
+# (1 + 6 n) / 4 cycles (n = 1..4: 1.84, 3.28, 5.00, 6.36; with one slot (1 + 5 n) / 4); three LEA that read the result (1 + 5 n) / 4 (1.58, 2.94, 4.13, 5.45). Independent LEA lose a little less.
+AMD_ALU1_EXTRA_UOPS = 1
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
@@ -402,6 +406,9 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
       portData.pop(AMD_ALU, None)
       for pc in AMD_WIDENING_MUL_ALU_UOPS:
          portData[pc] = portData.get(pc, 0) + 1
+   oneMul = (iclass in ('IMUL', 'CRC32', 'PDEP', 'PEXT')) and (not wideningMul) and (portData.get('b') == 1)
+   if oneMul:
+      portData[AMD_ALU] = portData.get(AMD_ALU, 0) + AMD_ALU1_EXTRA_UOPS
    vecIn = any(('MM' in (o.text or '')) and o.attrib.get('r') == '1' for o in regOps)
    gprOut = any(('MM' not in (o.text or '')) and o.attrib.get('w') == '1' and o.attrib.get('suppressed', '0') != '1' for o in regOps)
    if vecIn and gprOut and not memW:
@@ -412,6 +419,8 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
 
    if wideningMul:
       perfData['extraUops'] = 'mul'
+   elif oneMul:
+      perfData['extraUops'] = 'imul'
    elif vecIn and gprOut and (not memW) and ('MOVMSK' not in iclass):
       perfData['extraUops'] = 'move'
    isRegMove = (('MOV' in instrString) and (not memOps) and (macroOps == 1) and (len(nonSuppressedOps) == 2) and latCycles and (max(latCycles) == 0)
