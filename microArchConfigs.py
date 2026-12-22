@@ -263,6 +263,17 @@ class MicroArchConfig:
       # instruction). When it is delivered from the op cache, it takes one slot and ends its entry; microcodeOps does not apply to it. (Whether the loop
       # fits in the op cache is counted as if it were an ordinary instruction, see opCacheMissPoints in uiCA.py.)
       self.microcodeDispatch = microcodeDispatch
+      # A load whose youngest older store with one of its bytes does not have all of them waits for the way of the stores into the cache: (block size, unit,
+      # entries, latency, repeat, partial, visible, linger); see WriteBuffer and findStoresOfBytes in uiCA.py.
+      # - A retired store enters the write buffer, at most two per cycle, not both if one is as wide as a block; the first one of a cycle not before an entry
+      #   is free. A store that is close enough to those of the last run (one block together) joins it; one run leaves per cycle, two stores at most.
+      # - A run that has written only a part of an aligned unit is in the cache 'partial' cycles after its first store left (also the runs after it, in
+      #   order); 2 cycles after this no store joins it any more, but one that enters less than 'linger' cycles after it continues it as a new run.
+      # - The load reads once the store has entered. If it is dispatched less than 'visible' cycles after this, its value is ready 'latency' cycles after this
+      #   and at least 'repeat' cycles later than normal, and it repeats this while some of its bytes are in the cache and some are not. Two loads that wait
+      #   for the same store share a cycle.
+      # It replaces storeForwardFailDelay and storeForwardFailInterval and needs canonicalAddresses.
+      self.storeWriteBuffer = None
       # if True, an instruction that uses RSP after a PUSH, POP, CALL or RET needs no stack-synchronization uop
       self.noStackSyncUops = False
       # AMD: if True, every other instruction with more than microcodeOps macro-ops is treated in the same way, with D = macro-ops / microcodeWidth (rounded
@@ -612,8 +623,6 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # only for 32- and 64-bit MOV and POP; chains with MOVZX, MOVSX or MOVSXD loads, or 8- or 16-bit loads, take 7.8-8.9 cycles
    memRenamingWidths = (32, 64),
    memRenamingExcluded = ('MOVZX', 'MOVSX', 'MOVSXD'),
-   # perf, Ryzen 7 7735U: 'mov rax, [rsp+8]; mov [rsp+8], eax' (a load that is wider than the store) takes 18 cycles per iteration
-   storeForwardFailDelay = 11,
    loadValueNumbering = True,
    # perf, Ryzen 7 7735U: 8- and 16-bit read-modify-write instructions (not memory-renamed) form chains of about uops.info's latency
    # ('add word ptr [rsi+64], 3': 6.9 cycles per iteration, 'shl word ptr [rsi+64], 3': 6.3), i.e., one cycle less than with the
@@ -628,10 +637,6 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # into a ymm register 3 ('vmovdqu [rsi+256], ymm0; vpaddd ymm0, ymm0, [rsi+256]': 11.0). With these, all 27 probes are within 1 cycle.
    storeForwardOverlap = True,
    vectorStoreForwardDelay = (2, 3),
-   # perf, Ryzen 7 7735U (round 11): loads whose forwarding fails are a throughput cost: four 4-byte stores, then a 16-byte load of
-   # them, not on a carried chain: 1, 2, 4 such loads per iteration take 19.0, 38.0, 78.9 cycles (before: 2, 4, 8; now 19, 38, 76);
-   # an older independent 30-cycle chain does not delay them (30, 39, 88; now 30, 38, 76)
-   storeForwardFailInterval = 19,
    vectorStoreDataPorts = 'x',
    # perf, Ryzen 7 7735U (round 17, 394 store probes: 341 within 5 %, 186 with the rule before: two stores per cycle to one 64-byte line, and a constant
    # for loops with 8- or 16-bit stores): stores leave the store queue in program order, one run of consecutive stores to an aligned 32-byte
@@ -1077,6 +1082,9 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
+# Failed store forwarding (perf, Ryzen 7 7735U, round 17): the load waits until the store has entered the write buffer. The 5 entries and the block of 32
+# bytes have little support, the other numbers are from probes ('mov rax, [rsp+8]; mov [rsp+8], eax', a load that is wider than the store: 18 cycles)
+MicroArchConfigs['ZEN3'].storeWriteBuffer = (32, 4, 5, 17, 7, 2, 7, 5)
 # perf, Ryzen 7 7735U (round 17, loops with PUSH and POP, and MOV, LEA, loads, stores or load-ops with RSP): they take what the same loops with R14 take
 # ('push r12; mov r9, rsp; pop r12; mov r8, rsp': 1.00 cycle per iteration, 2.00 with synchronization uops)
 MicroArchConfigs['ZEN3'].noStackSyncUops = True

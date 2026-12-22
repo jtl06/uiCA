@@ -139,7 +139,7 @@ def vecReaderRow(uop):
 class Uop:
    __slots__ = ('idx', 'prop', 'instrI', 'fusedUop', 'actualPort', 'eliminated', 'renamedInputOperands', 'renamedOutputOperands', 'storeBufferEntry',
                 'memRenamingBlocked', 'foldedInputs', 'forwardFails', 'latReducedDueToFastPtrChasing', 'readyForDispatch', 'dispatched', 'executed',
-                'failSerial', 'oldDests', 'waitStore', 'partialStore', 'waitExtra', 'forwardsEarly')
+                 'failSerial', 'oldDests', 'waitStore', 'partialStore', 'waitExtra', 'forwardsEarly', 'blockingStore', 'byteStores', 'blockedLoadFinished')
    idx_iter = count()
 
    def __init__(self, prop, instrI):
@@ -164,6 +164,11 @@ class Uop:
       self.partialStore = None
       self.waitExtra = None
       self.forwardsEarly = False # MicroArchConfig.storeForwardEarly
+      # MicroArchConfig.storeWriteBuffer: the store that the load waits for, for each byte of the load the youngest store that wrote it (or None), and the
+      # cycle in which the load is finished
+      self.blockingStore = None
+      self.byteStores = None
+      self.blockedLoadFinished = None
       self.readyForDispatch = None
       self.dispatched = None
       self.executed = None
@@ -221,7 +226,7 @@ class StackSyncUop(Uop):
 
 class StoreBufferEntry:
    __slots__ = ('abstractAddress', 'uops', 'addressReadyCycle', 'dataReadyCycle', 'width', 'renamable', 'seq', 'offset', 'replaced',
-                'written', 'nWaitingLoads', 'foldedData')
+                 'written', 'nWaitingLoads', 'foldedData', 'terms', 'entered', 'left', 'run')
 
    def __init__(self, abstractAddress):
       self.abstractAddress = abstractAddress # (base, index, scale, disp)
@@ -237,6 +242,128 @@ class StoreBufferEntry:
       self.written = None # cycle in which the store is written to the cache
       self.nWaitingLoads = 0
       self.foldedData = False # MicroArchConfig.memRenamingFoldedOnlyMov: the renamer computed the value
+      # MicroArchConfig.storeWriteBuffer (see WriteBuffer)
+      self.terms = None # canonical address: terms
+      self.entered = None # cycle in which the store enters the write buffer
+      self.left = None # cycle in which it leaves
+      self.run = None
+
+class WriteBufferRun:
+   __slots__ = ('idx', 'terms', 'low', 'high', 'bytes', 'start', 'written')
+
+   def __init__(self, idx, terms, start):
+      self.idx = idx
+      self.terms = terms
+      self.low = self.high = None # first byte, and the one after the last (offsets of the canonical address)
+      self.bytes = set()
+      self.start = start # cycle in which its first store leaves
+      self.written = False # no store can join it any more
+
+   def isPartial(self, unit):
+      # whether the run has written some, but not all bytes of a unit
+      return any(n < unit for n in Counter(b // unit for b in self.bytes).values())
+
+
+class WriteBuffer:
+   """The way of the stores into the cache after they have retired (see MicroArchConfig.storeWriteBuffer): stores enter in program order, at most two per
+   cycle; consecutive stores to one block form a run, and one run, or two stores of a run, leave per cycle. The cycles are known when a store retires."""
+   def __init__(self, params):
+      self.block, self.unit, self.nEntries, self.latency, self.repeat, self.partial, self.visible, self.linger = params
+      self.last = None # the last store
+      self.mayEnterWithLast = False # whether the last one is the first store of its cycle, did not wait for an entry, and is not as wide as a block
+      self.leftAlone = False # whether the last one leaves without another store
+      self.leaving = deque(maxlen=self.nEntries) # cycles in which the last stores leave
+      self.runs = []
+
+   def distanceInBlock(self, run, store):
+      # the store's offset (as those of the run), or None if the run and the store together do not fit in one block
+      if (store.terms is None) or (run.terms != store.terms) or (not store.width):
+         return None
+      M64 = CanonicalAddresses.M64
+      offset = run.low + (store.offset - run.low + M64 // 2) % M64 - M64 // 2
+      return offset if (max(run.high, offset + store.width // 8) - min(run.low, offset) <= self.block) else None
+
+   def enter(self, store, clock):
+      isWide = (store.width or 0) >= 8 * self.block
+      isFirst = True
+      waits = False
+      if (self.last is None) or (clock > self.last.entered):
+         entered = clock
+      elif self.mayEnterWithLast and (not isWide):
+         entered = self.last.entered
+         isFirst = False
+      else:
+         entered = self.last.entered + 1
+      if isFirst and (len(self.leaving) == self.nEntries) and (entered <= self.leaving[0]):
+         entered = self.leaving[0] + 1
+         waits = True
+      store.entered = entered
+      self.mayEnterWithLast = isFirst and (not waits) and (not isWide)
+
+      recentRuns = self.runs[-16:] # (older ones have no effect any more)
+      if isFirst:
+         for run in recentRuns:
+            if (not run.written) and (entered >= run.start + 2) and run.isPartial(self.unit):
+               run.written = True
+
+      last = self.last
+      run = offset = None
+      if (last is not None) and (not isWide) and (last.left >= entered - 1) and (not self.runs[-1].written):
+         offset = self.distanceInBlock(self.runs[-1], store)
+         if offset is not None:
+            run = self.runs[-1]
+      if (run is not None) and self.leftAlone and (last.left >= entered):
+         store.left = last.left
+         self.leftAlone = False
+      else:
+         store.left = entered if (last is None) else max(entered, last.left + 1)
+         self.leftAlone = True
+      if run is None:
+         run = WriteBufferRun(len(self.runs), store.terms, store.left)
+         if not isWide:
+            for oldRun in reversed(recentRuns):
+               if oldRun.written and (entered < oldRun.start + self.linger):
+                  offset = self.distanceInBlock(oldRun, store)
+                  if offset is not None:
+                     run.low, run.high, run.bytes = oldRun.low, oldRun.high, set(oldRun.bytes)
+                     break
+         if offset is None:
+            offset = store.offset or 0
+         self.runs.append(run)
+      end = offset + (store.width or 0) // 8
+      run.low = offset if (run.low is None) else min(run.low, offset)
+      run.high = end if (run.high is None) else max(run.high, end)
+      run.bytes.update(range(offset, end))
+      store.run = run
+      self.last = store
+      self.leaving.append(store.left)
+
+   def getCycleInCache(self, run, left):
+      # the cycle in which the stores of a run that leave up to the given cycle are in the cache: after those of partial runs, which take longer
+      return max([left] + [r.start + self.partial + run.idx - r.idx for r in self.runs[max(0, run.idx - 10):run.idx + 1] if r.isPartial(self.unit)])
+
+   def getReadyCycle(self, uop, lat):
+      # when the value of a blocked load with this latency is ready, without the time for other loads (None: the store has not entered yet), and whether
+      # the load waited
+      entered = uop.blockingStore.entered
+      if uop.dispatched >= entered + self.visible:
+         return uop.dispatched + lat, False
+      ready = max(entered + self.latency, uop.dispatched + lat + self.repeat)
+      read = entered + 1
+      left = {} # run -> the cycle in which the last store that the load needs leaves
+      stores = [s if ((s is not None) and (s.entered is not None) and (s.entered >= uop.fusedUop.issued - 32)) else None for s in uop.byteStores]
+      for s in stores:
+         if s is not None:
+            left[s.run] = max(left.get(s.run, 0), s.left)
+      inCache = {run: self.getCycleInCache(run, l) for run, l in left.items()}
+      for _ in range(8):
+         inBuffer = [(s is not None) and (inCache[s.run] > read) for s in stores]
+         if all(inBuffer) or (not any(inBuffer)):
+            break
+         read += self.repeat
+         ready += self.repeat
+      return ready, True
+
 
 class RenamedOperand:
    __slots__ = ('nonRenamedOperand', 'uop', '__ready')
@@ -259,8 +386,8 @@ class RenamedOperand:
          self.__ready = max(readyCycles + [self.uop.fusedUop.issued or 0])
          return self.__ready
 
-      if self.uop.dispatched is None:
-         return None
+      if (self.uop.dispatched is None) or (self.uop.blockingStore is not None):
+         return None # (for a blocked load, see Scheduler.finishBlockedLoad)
 
       lat = self.uop.prop.latencies.get(self.nonRenamedOperand, 1)
       if self.uop.latReducedDueToFastPtrChasing:
@@ -287,6 +414,9 @@ class RenamedOperand:
          self.__ready = self.uop.dispatched + lat
 
       return self.__ready
+
+   def setReadyCycle(self, ready):
+      self.__ready = ready
 
    def __getReadyCycleOfBlockedLoad(self, lat):
       # MicroArchConfig.storeForwardFailCommit
@@ -605,7 +735,7 @@ class Renamer:
                      if self.canonicalAddr and key is not None:
                         address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
                         stores = self.canonicalStores.setdefault(address[0], {})
-                        sbe.offset = address[1]
+                        sbe.terms, sbe.offset = address
                         sbe.replaced = stores.get(address[1])
                         while (sbe.replaced is not None) and ((sbe.replaced.width or 0) <= (sbe.width or 0)):
                            sbe.replaced = sbe.replaced.replaced # (this store wrote all bytes of that one)
@@ -686,6 +816,8 @@ class Renamer:
                            uop.failSerial = None
                      if self.uArchConfig.storeForwardEarly and (uop.storeBufferEntry is not None) and (not isAppend):
                         uop.forwardsEarly = forwardsEarly(uop.prop.instr, uop.storeBufferEntry.uops[0].prop.instr)
+                     if self.uArchConfig.storeWriteBuffer and self.canonicalAddr and key is not None:
+                        self.findStoresOfBytes(uop, sbe, isAppend)
 
                   prop = uop.prop
                   if prop.renameKeys is None:
@@ -912,6 +1044,39 @@ class Renamer:
          uop.waitStore = youngest(store.width // 8, store)
       else:
          uop.waitStore = store
+
+   def findStoresOfBytes(self, uop, sbe, isAppend):
+      # MicroArchConfig.storeWriteBuffer: sets uop.blockingStore and uop.byteStores if the youngest store that wrote a byte of the load does not have all of
+      # them. sbe: the store that the load would read from (isAppend: its first byte is the second one of that store)
+      nBytes = (accessWidth(uop.prop.instr) or 0) // 8
+      if not nBytes:
+         return
+      if isAppend:
+         if uop.forwardFails:
+            uop.blockingStore = sbe
+            uop.byteStores = [sbe if (b + 1 < sbe.width // 8) else None for b in range(nBytes)]
+         return
+      terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)
+      stores = self.canonicalStores.get(terms)
+      if not stores:
+         return
+      byteStores = [None] * nBytes
+      for d in range(-63, nBytes):
+         store = stores.get((offset + d) % CanonicalAddresses.M64)
+         while store is not None: # (then the wider ones before it that begin at the same byte)
+            for b in range(max(d, 0), min(d + (store.width or 0) // 8, nBytes)):
+               if (byteStores[b] is None) or (byteStores[b].seq < store.seq):
+                  byteStores[b] = store
+            store = store.replaced
+      youngest = max((s for s in byteStores if s is not None), key=lambda s: s.seq, default=None)
+      if (youngest is None) or ((sbe is not None) and (sbe.seq > youngest.seq)): # (the latter: a store of unknown width)
+         return
+      d = (youngest.offset - offset + CanonicalAddresses.M64 // 2) % CanonicalAddresses.M64 - CanonicalAddresses.M64 // 2
+      if (d <= 0) and (d + youngest.width // 8 >= nBytes):
+         return
+      uop.storeBufferEntry = uop.blockingStore = youngest
+      uop.byteStores = byteStores
+      uop.memRenamingBlocked = True
 
    def getStoreBufferKey(self, memAddr, instr):
       return None if (memAddr is None) else self.absValGen.getAddressKey(memAddr, instr)
@@ -1548,6 +1713,7 @@ class ReorderBuffer:
       self.uops = deque()
       self.retireQueue = retireQueue
       self.uArchConfig = uArchConfig
+      self.writeBuffer = WriteBuffer(uArchConfig.storeWriteBuffer) if uArchConfig.storeWriteBuffer else None
       self.lastWrittenStore = (None, False) # and whether the next one may be written in the same cycle (MicroArchConfig.storeForwardFailCommit)
       # register files (MicroArchConfig.vecRegFileSize, gprRegFileSize): registers allocated, and registers freed at a later cycle
       self.regFiles = (uArchConfig.vecRegFileSize is not None) or (uArchConfig.gprRegFileSize is not None)
@@ -1621,6 +1787,10 @@ class ReorderBuffer:
                for uop in unfusedUops:
                   if uop.prop.isStoreDataUop and (uop.storeBufferEntry is not None):
                      self.writeStore(uop.storeBufferEntry, completedBefore)
+            if self.writeBuffer:
+               for uop in unfusedUops:
+                  if uop.prop.isStoreDataUop and (uop.storeBufferEntry is not None):
+                     self.writeBuffer.enter(uop.storeBufferEntry, clock)
             if self.memBuffers:
                l, s = countLoadsAndStores(fusedUop)
                self.nLoads -= l
@@ -1834,6 +2004,7 @@ class Scheduler:
       self.accessAccount = 0 # MicroArchConfig.accessBudget
       self.codeUsesZMM = False # set in runSimulation
       self.accessWeights = {} # properties of a uop -> getAccessWeight
+      self.writeBuffer = None # MicroArchConfig.storeWriteBuffer: that of the reorder buffer, set in runSimulation
       self.storeBudgetCosts = {} # properties of a uop -> getStoreBudgetCost
       self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
@@ -1873,7 +2044,7 @@ class Scheduler:
          while self.fpNonSchedulingQueue and (self.nFPUopsInScheduler < self.uArchConfig.fpSchedulerSize):
             self.nFPUopsInScheduler += 1
             self.checkDependingUopsExecuted(self.fpNonSchedulingQueue.popleft())
-      self.processPendingUops()
+      self.processPendingUops(clock)
       self.processNonReadyUops(clock)
       self.processPendingFences(clock)
       self.updateBlockedResources()
@@ -2146,12 +2317,34 @@ class Scheduler:
       self.uopsDispatchedInPrevCycle = uopsDispatched
 
 
-   def processPendingUops(self):
+   def finishBlockedLoad(self, clock, uop):
+      # MicroArchConfig.storeWriteBuffer: computes when the value of a blocked load is ready, once the store that it waits for has entered the write buffer
+      # (before: returns False)
+      store = uop.blockingStore
+      if (store.entered is None) or (clock < store.entered + 1):
+         return False
+      extra = store.nWaitingLoads // 2 - 1 # because of the other loads that waited for the store
+      hasWaited = False
+      for renOp in uop.renamedOutputOperands:
+         ready, waited = self.writeBuffer.getReadyCycle(uop, uop.prop.latencies.get(renOp.nonRenamedOperand, 1))
+         if waited:
+            ready += extra
+            hasWaited = True
+            uop.blockedLoadFinished = max(uop.blockedLoadFinished or 0, ready + 1)
+            if uop.prop.forwardDelay > 6:
+               ready += 2
+         renOp.setReadyCycle(ready)
+      store.nWaitingLoads += hasWaited
+      return True
+
+   def processPendingUops(self, clock):
       for uop in sorted(self.pendingUops, key=attrgetter('idx')): # program order (iterating over the set itself would make the result depend on memory addresses)
          finishTime = uop.dispatched + 2
          if uop.prop.isFirstUopOfInstr and (uop.prop.instr.TP is not None):
             finishTime = max(finishTime, uop.dispatched + uop.prop.instr.TP)
 
+         if (uop.blockingStore is not None) and (not self.finishBlockedLoad(clock, uop)):
+            continue
          notFinished = False
          for renOutOp in uop.renamedOutputOperands:
             readyCycle = renOutOp.getReadyCycle()
@@ -2161,6 +2354,8 @@ class Scheduler:
             finishTime = max(finishTime, readyCycle)
          if notFinished:
             continue
+         if uop.blockedLoadFinished is not None:
+            finishTime = uop.blockedLoadFinished
 
          if uop.prop.isStoreAddressUop:
             addrReady = uop.dispatched + 5 # ToDo
@@ -3452,6 +3647,7 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    retireQueue = deque()
    rb = ReorderBuffer(retireQueue, uArchConfig)
    scheduler = Scheduler(uArchConfig)
+   scheduler.writeBuffer = rb.writeBuffer
    scheduler.useStoreBudget = bool(uArchConfig.vecStoreBudget) and any(p.isStoreDataUop for instr in instructions for lamUop in instr.UopPropertiesList
                                                                        for p in (lamUop if isinstance(lamUop, (list, tuple)) else (lamUop,)))
 
