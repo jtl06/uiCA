@@ -1126,5 +1126,7 @@ MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183
 MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
 # Loops that append with a data-dependent step read what they wrote last (perf, Core i7-12650H P-core, round 17; mean error of 52 loops 76 -> 14 %)
 MicroArchConfigs['ADL-P'].storeForwardAppend = True
+# SHA256RNDS2 and SHA1RNDS4 share one resource
+MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
