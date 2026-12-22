@@ -18,7 +18,7 @@ class MicroArchConfig:
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
-                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0):
+                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -233,6 +233,9 @@ class MicroArchConfig:
       # if > 0: a shift or rotate that reads a register whose value was computed by the renamer (see foldedShiftDelay) occupies its port for this
       # many cycles
       self.foldedShiftPortCycles = foldedShiftPortCycles
+      # if > 0: an unlaminated uop (one entry of the instruction queue, several issue slots) can only be issued if it is one of the first this many
+      # entries that are issued in the cycle; otherwise it starts the next issue group
+      self.unlaminatedStartEntries = unlaminatedStartEntries
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -875,3 +878,6 @@ MicroArchConfigs['ADL-P'].fastAddDelaysAllInputs = True
 # A shift of a renamer-computed value keeps its port busy for two cycles (perf, Core i7-12650H P-core: K pairs of lea or add with an immediate and
 # shr or shrx of the result, with the loop branch: K + 0.5 cycles per iteration for K = 1 to 6; one uop per shift)
 MicroArchConfigs['ADL-P'].foldedShiftPortCycles = 2
+# An unlaminated uop is one of the first three queue entries of its issue group (perf, Core i7-12650H P-core: loops of nops with one to four
+# 'cmp byte ptr [rdi+r13], 1' or 'vpaddb xmm, xmm, [rdi+r13]' at regular and random positions, 58 of 62 within 3 %; counting slots: 54)
+MicroArchConfigs['ADL-P'].unlaminatedStartEntries = 3

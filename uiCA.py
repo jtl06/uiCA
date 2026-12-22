@@ -282,6 +282,7 @@ class Renamer:
       self.renamerActiveCycle += 1
 
       renamerUops = []
+      nEntries = 0 # entries of the IDQ that are issued in this cycle
       while self.IDQ:
          lamUop = self.IDQ[0]
 
@@ -303,6 +304,9 @@ class Renamer:
          fusedUops = lamUop.getFusedUops()
          if len(renamerUops) + len(fusedUops) > self.uArchConfig.issueWidth:
             break
+         if self.uArchConfig.unlaminatedStartEntries and (len(fusedUops) > 1) and (nEntries >= self.uArchConfig.unlaminatedStartEntries):
+            break # MicroArchConfig.unlaminatedStartEntries
+         nEntries += 1
          renamerUops.extend(fusedUops)
          self.IDQ.popleft()
 
