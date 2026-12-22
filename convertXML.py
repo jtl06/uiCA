@@ -372,6 +372,10 @@ AMD_NARROW_LOAD_RE = re.compile(r'^(MOVSXD? \(R\w+, M|(MOV|MOVZX) \(R(8|16)\w*, 
 # The other 3-cycle instructions of ALU1 (IMUL with two or three operands, CRC32, PDEP, PEXT) lose slots on the ALUs, too (perf, Ryzen 7 7735U, round 17: n
 # groups of IMUL and four dependent ADD/XOR with dec/jnz take (1 + 6 n) / 4 cycles), but they have one uop: the binding to the queues and the conflicts
 # for the result bus of ALU1 explain it (MicroArchConfig.queueBinding, wbConflictPorts).
+# perf, Ryzen 7 7735U (round 17): a move from a general-purpose to a vector register has an integer uop on ALU0/3 (next to one CMOV or one cmp + jcc 1.50
+# cycles with the loop branch, next to two CMOVs 2.00, alone or next to shifts 1.00) and one on FP2; CVTSI2Sx has a third one on FP3, PINSRx on FP1
+AMD_GPR_TO_VEC_RE = re.compile(r'^V?(MOVD|MOVQ|CVTSI2S[SD]|PINSR[BWDQ])[^ ]* \((XMM, )+R(32|64)(, I8)?\)$')
+AMD_GPR_TO_VEC_PORTS = {'MOVD': 'm', 'MOVQ': 'm', 'CVTSI2SS': 'mn', 'CVTSI2SD': 'mn', 'PINSRB': 'ml', 'PINSRW': 'ml', 'PINSRD': 'ml', 'PINSRQ': 'ml'}
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
@@ -629,6 +633,11 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
          perfData['TP'] = round(min(TPs), 2)
          amdStats[arch]['measured throughput used as a limit'] += 1
 
+   gprToVec = AMD_GPR_TO_VEC_RE.match(instrString)
+   if gprToVec:
+      # (the measured throughput stays a limit)
+      perfData['ports'] = {'ad': 1, **{p: 1 for p in AMD_GPR_TO_VEC_PORTS[gprToVec.group(1)]}}
+      perfData['uops'] = sum(perfData['ports'].values())
    # statistics, and comparison with the measured throughput for instructions with one uop
    s = amdStats[arch]
    s['instructions'] += 1
