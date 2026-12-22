@@ -208,6 +208,80 @@ def addressLineKey(memAddr, regState):
    vi, oi = regState.get(getCanonicalReg(index), (0, 0)) if index else (None, 0)
    return (base and getCanonicalReg(base), vb, index and getCanonicalReg(index), vi, scale, (ob + (scale or 0) * oi + (memAddr.get('disp') or 0)) // 64)
 
+def bankLimitedLoads(instructions, uArchConfig):
+   # MicroArchConfig.loadBanks: the instructions with a load whose bank is read by more than two thirds of the loads of the loop. A load has a fixed bank
+   # if its address registers are only changed by adding immediates (also LEA with the register as base) and its address moves by a multiple of 64 per
+   # iteration. Prefetches count as loads, but read no bank, and so do loads that memory renaming serves (from a store of a general-purpose register to
+   # the same address that is at least as wide, without index registers).
+   def delta(instr, reg):
+      if instr.instrStr.startswith('LEA') and instr.agenOperands:
+         a = instr.agenOperands[0].memAddr
+         if a.get('base') and (getCanonicalReg(a['base']) == reg) and (not a.get('index')) and (getRegSize(instr.outputRegOperands[0].reg) in (32, 64)):
+            return a.get('disp') or 0
+         return None
+      return affineDelta(instr, reg)
+   offsets = {} # register -> sum of the immediates added so far in the iteration, None if it is changed otherwise
+   before = []
+   for instr in instructions:
+      before.append(dict(offsets))
+      for op in instr.outputRegOperands:
+         reg = getCanonicalReg(op.reg)
+         if reg in GPRegs:
+            d, o = delta(instr, reg), offsets.get(reg, 0)
+            offsets[reg] = o + d if (d is not None and o is not None) else None
+
+   def position(n, memAddr):
+      # (offset, change per iteration), None if unknown
+      offset, step = memAddr.get('disp') or 0, 0
+      if memAddr.get('base') == 'RIP':
+         return offset + instructions[n].endAddress, 0
+      for r, scale in ((memAddr.get('base'), 1), (memAddr.get('index'), memAddr.get('scale') or 1)):
+         if r:
+            if offsets.get(getCanonicalReg(r), 0) is None:
+               return None
+            offset += scale * (before[n].get(getCanonicalReg(r)) or 0)
+            step += scale * offsets.get(getCanonicalReg(r), 0)
+      return offset, step
+
+   stores = [(n, instr, memOp.memAddr, position(n, memOp.memAddr)) for n, instr in enumerate(instructions) for memOp in instr.outputMemOperands]
+   def isRenamed(n, instr, memAddr, pos):
+      if memAddr.get('index') or (not instr.memRenaming):
+         return False
+      best = None # the last store to the address before the load
+      for ns, store, storeAddr, storePos in stores:
+         if (storePos is None) or storeAddr.get('index') or (storeAddr.get('base') != memAddr.get('base')):
+            continue
+         sameIteration = (ns < n) and (storePos[0] == pos[0])
+         lastIteration = (ns >= n) and (storePos[0] - storePos[1] == pos[0])
+         if (sameIteration or lastIteration) and ((best is None) or ((sameIteration, ns) > best[:2])):
+            best = (sameIteration, ns, store)
+      if best is None:
+         return False
+      store = best[2]
+      if any(('MM' in op.reg) for op in store.inputRegOperands) or (store.instrStr.startswith('MOV') and (store.immediate is not None)):
+         return False
+      return (memWidth(instr.instrStr) or 32) <= (memWidth(store.instrStr) or 0)
+
+   nLoads = 0
+   banks = {} # bank -> loads that always read it
+   for n, instr in enumerate(instructions):
+      if instr.instrStr.startswith('NOP'):
+         continue
+      for memOp in instr.inputMemOperands:
+         nLoads += 1
+         pos = position(n, memOp.memAddr)
+         if (pos is None) or (pos[1] % 64) or instr.instrStr.startswith('PREFETCH') or isRenamed(n, instr, memOp.memAddr, pos):
+            continue
+         size = (memWidth(instr.instrStr) or 32) // 8
+         regs = (memOp.memAddr.get('base'), memOp.memAddr.get('index')) if (uArchConfig.loadBanks == 2) else None
+         for bank in set(b % 16 for b in range(pos[0] // 4, (pos[0] + size - 1) // 4 + 1)):
+            banks.setdefault((regs, bank), []).append(instr)
+   limited = []
+   for loads in banks.values():
+      if 3 * len(loads) > 2 * nLoads:
+         limited.extend(instr for instr in loads if instr not in limited)
+   return limited
+
 def splitLoadPatterns(instructions, regBefore, regEnd):
    # Sets instr.splitLoadPattern (a tuple of bools, one per iteration of a period) for the loads that cross a 64-byte line in some iterations.
    # Loads are grouped by their address registers; a group's registers must be changed only by adding immediates (registerVersions), which
@@ -655,8 +729,12 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
          return (memAddr.get('base'), memAddr.get('index'), memAddr.get('scale'), disp // 64), disp
       loads = [(instr, lineAndOffset(memOp.memAddr)) for instr in instructions for memOp in instr.inputMemOperands]
       restrictedPorts = uArchConfig.loadPorts[uArchConfig.loadLineSlots:]
+      limited = bankLimitedLoads(instructions, uArchConfig) if uArchConfig.loadBanks else None
       for instr, (line, offset) in loads:
-         if any((l == line) and (o != offset) for i2, (l, o) in loads if i2 is not instr):
+         if limited is not None:
+            if instr not in limited:
+               continue
+         elif any((l == line) and (o != offset) for i2, (l, o) in loads if i2 is not instr):
             continue
          instr.portData = dict(instr.portData)
          for pc, n in list(instr.portData.items()):

@@ -326,6 +326,11 @@ class MicroArchConfig:
       self.fusedCompareNotUnlaminated = False
       # 'mov r64, imm32' with -limit <= imm < limit is handled by the renamer (0: off)
       self.renamerImmediateLimit = 0
+      # A cache line has 16 banks of 4 bytes (address bits 2 to 5), and at most two loads per cycle read the same bank (of any line). Replaces the test
+      # of loadLineSlots, modeled statically in the same way (see bankLimitedLoads in instructions.py): if a bank limits the loop, the loads that always
+      # read it may only use the first loadLineSlots load ports. 0: off; 1: address registers are multiples of 64; 2: loads with different address
+      # registers never share a bank
+      self.loadBanks = 0
 
    @property
    def rmwForwardDelay(self):
@@ -1066,3 +1071,6 @@ MicroArchConfigs['ADL-P'].movzxLow4NotEliminated = True
 MicroArchConfigs['ADL-P'].foldedNarrowMoveExecutes = True
 MicroArchConfigs['ADL-P'].fusedCompareNotUnlaminated = True
 MicroArchConfigs['ADL-P'].renamerImmediateLimit = 1024
+# Three loads per cycle need three banks, not two lines (perf, Core i7-12650H P-core, round 17: six loads at offset 0 of six lines 3.02 cycles, at offsets
+# 0, 8, 16, ... 2.00, 0 and 4 alternating 2.00, 0 and 2 3.02; loops where the old and the new rule disagree within 5 %: 1 -> 44 of 57)
+MicroArchConfigs['ADL-P'].loadBanks = 1
