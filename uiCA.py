@@ -1955,7 +1955,8 @@ class Scheduler:
             continue
          if not queue:
             continue
-         if self.uArchConfig.gprReadPorts and (port not in self.wbTaken):
+         if self.uArchConfig.gprReadPorts:
+            # MicroArchConfig.gprReadPorts: the oldest ready uop decides, also if a younger one is dispatched, or none
             nReads = self.nGPRReads(queue[0][1], clock)
             if nReads > gprReadsLeft:
                continue
@@ -1978,12 +1979,6 @@ class Scheduler:
                cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
                if self.wbLatClasses and not cls and wbCycle is not None and wbCycle > clock + 1: cls = 2 # MicroArchConfig.wbLatClasses
                if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):
-                  if self.uArchConfig.gprReadPorts:
-                     # MicroArchConfig.gprReadPorts: the uop that would go decides
-                     nReads = self.nGPRReads(e[1], clock)
-                     if nReads > gprReadsLeft:
-                        break
-                     gprReadsLeft -= nReads
                   uop = e[1]
                   queue.remove(e); heapify(queue)
                   if wbCycle is not None:
