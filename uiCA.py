@@ -425,7 +425,7 @@ class Renamer:
       self.issueSlots = []
       self.microcodeInstrI = None # the last microcoded instruction
       self.microcodeCycles = 0 # remaining cycles of the last microcoded instruction (MicroArchConfig.microcodeDispatch)
-      self.microcodeSlots = 0 # slots that it takes in the next group
+      self.microcodeSlots = 0 # slots that it takes in the next group that is not empty
 
       # renamed operands written by current instr.
       self.curInstrRndRenameDict = {}
@@ -453,12 +453,6 @@ class Renamer:
 
    def cycle(self, freeLoadQueueEntries=None):
       self.issueSlots = [] # for each of renamerUops: its slot in the dispatch group
-      continued = bool(self.microcodeCycles)
-      if continued:
-         # only the remaining uops of the microcoded instruction
-         self.microcodeCycles -= 1
-         if not (self.IDQ and (self.IDQ[0].getUnfusedUops()[0].instrI is self.microcodeInstrI)):
-            return []
       self.renamerActiveCycle += 1
 
       renamerUops = []
@@ -466,7 +460,8 @@ class Renamer:
       nUnlaminated = 0 # those with several fused uops
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
       nExtraSlots = self.microcodeSlots # MicroArchConfig.twoSlotIndexedMem
-      microcoded = None # MicroArchConfig.microcodeDispatch: the instruction of which the group consists
+      microcoded = None # MicroArchConfig.microcodeDispatch: the microcoded instruction that starts in this cycle
+      hasMicrocode = False # whether the group has uops of a microcoded instruction
       for lamUop in self.IDQ:
          firstUnfusedUop = lamUop.getUnfusedUops()[0]
          regMergeProps = firstUnfusedUop.prop.instr.regMergeUopPropertiesList
@@ -485,17 +480,15 @@ class Renamer:
             break
          fusedUops = lamUop.getFusedUops()
          extraSlots = 0
-         if firstUnfusedUop.prop.instr.microcodeDispatch and not isinstance(firstUnfusedUop, StackSyncUop):
-            if firstUnfusedUop.prop.isFirstUopOfInstr:
+         if (firstUnfusedUop.instrI is not self.microcodeInstrI) and (firstUnfusedUop.instrI is not microcoded):
+            if self.microcodeCycles or hasMicrocode:
+               break
+            if firstUnfusedUop.prop.instr.microcodeDispatch and not isinstance(firstUnfusedUop, StackSyncUop):
                if renamerUops:
                   break
                microcoded = firstUnfusedUop.instrI
                nExtraSlots = 0
-            elif continued:
-               nExtraSlots = 0
-         elif microcoded or continued:
-            break
-         elif firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
+         if firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
             extraSlots = firstUnfusedUop.prop.instr.nExtraIssueSlots
          if len(renamerUops) + nExtraSlots + len(fusedUops) + extraSlots > self.uArchConfig.issueWidth:
             break
@@ -511,18 +504,20 @@ class Renamer:
                break
             nMemOps += n
          nEntries += 1
+         hasMicrocode = hasMicrocode or bool(firstUnfusedUop.prop.instr.microcodeDispatch and not isinstance(firstUnfusedUop, StackSyncUop))
          self.issueSlots.extend(range(len(renamerUops) + nExtraSlots, len(renamerUops) + nExtraSlots + len(fusedUops)))
          nExtraSlots += extraSlots
          renamerUops.extend(fusedUops)
       if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
          self.renamerActiveCycle -= 1
          return [] # MicroArchConfig.loadQueueSize
-      if renamerUops and not continued:
-         self.microcodeSlots = 0
-      if microcoded:
+      if microcoded and hasMicrocode:
          self.microcodeInstrI = microcoded
          self.microcodeCycles, self.microcodeSlots = microcoded.instr.microcodeDispatch
+      if self.microcodeCycles:
          self.microcodeCycles -= 1
+      elif renamerUops:
+         self.microcodeSlots = 0
       for _ in range(nEntries):
          self.IDQ.popleft()
 
@@ -2790,8 +2785,6 @@ def opCacheMissPoints(instrInstances, uArchConfig: MicroArchConfig):
          curSlots = curFields = 0
       curSlots += slots
       curFields += fields
-      if instrI.instr.microcodeDispatch: # it ends its entry
-         curSlots = uArchConfig.opCacheEntryOps + 1
 
    if max(Counter(s for s, _ in entries).values()) <= uArchConfig.opCacheWays:
       return []
@@ -2831,7 +2824,7 @@ def opCacheSlotsAndFields(instrI):
    isRMW = bool(instr.inputMemOperands and instr.outputMemOperands)
    isIndexedGPRStore = (any(op.memAddr.get('index') for op in instr.outputMemOperands)
                         and all(getCanonicalReg(op.reg) in GPRegs for op in instr.inputRegOperands))
-   slots = 2 if (isRMW or isIndexedGPRStore) else 1 if instr.microcodeDispatch else min(2, len(instrI.uops))
+   slots = 2 if (isRMW or isIndexedGPRStore) else min(2, len(instrI.uops))
    fields = 0 if instr.instrStr.startswith('NOP') else instr.opCacheFields + is64BitImm + instr.isBranchInstr
    return slots, fields
 

@@ -260,8 +260,12 @@ class MicroArchConfig:
       self.divCarriedRemainder = divCarriedRemainder
       # AMD: list of (forms, D, S): an instruction of one of these forms (prefixes of its string) starts a dispatch group, no other instruction is dispatched
       # in the D cycles from this one on, and it then takes the first S slots of the group after them (unless this group starts with another such
-      # instruction). In the op cache it takes one slot and ends its entry; microcodeOps does not apply to it.
+      # instruction). When it is delivered from the op cache, it takes one slot and ends its entry; microcodeOps does not apply to it. (Whether the loop
+      # fits in the op cache is counted as if it were an ordinary instruction, see opCacheMissPoints in uiCA.py.)
       self.microcodeDispatch = microcodeDispatch
+      # AMD: if True, every other instruction with more than microcodeOps macro-ops is treated in the same way, with D = macro-ops / microcodeWidth (rounded
+      # up) and S = 0
+      self.microcodeAlone = False
       # if True, loads that append to a stream ('movzx r12d, byte ptr [r9+r10]; or r15, r12; mov [r9+r10], r15; add r10, r13' with a loaded R13) get
       # their data from the last store of the stream, although the distance is unknown (see AppendRule in utils.py); needs canonicalAddresses
       self.storeForwardAppend = storeForwardAppend
@@ -644,7 +648,12 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    storeForwardAppend = True,
    microcodeDispatch = ((('SHLD (R', 'SHRD (R'), 1, 1),
                         (('BSF (R16, R', 'BSF (R32, R', 'BSF (R64, R', 'CMPXCHG (R16', 'CMPXCHG (R32', 'CMPXCHG (R64'), 2, 0),
-                        (('BSR (R16, R', 'BSR (R32, R', 'BSR (R64, R'), 3, 0)),
+                        (('BSR (R16, R', 'BSR (R16, M', 'BSR (R32, R', 'BSR (R32, M', 'BSR (R64, R', 'BSR (R64, M'), 3, 0),
+                        (('SHLD (M', 'SHRD (M'), 1, 0),
+                        (('BTC (M16, R', 'BTC (M32, R', 'BTC (M64, R', 'BTR (M16, R', 'BTR (M32, R', 'BTR (M64, R', 'BTS (M16, R', 'BTS (M32, R',
+                          'BTS (M64, R'), 2, 0),
+                        (('DPPD (XMM, XMM', 'VDPPD (XMM, XMM, XMM'), 2, 0),
+                        (('DPPS (XMM, XMM', 'VDPPS (XMM, XMM, XMM', 'VDPPS (YMM'), 3, 0)),
    divCarriedRemainder = ((('DIV (R64', 'DIV (M64'), 9, 12), (('DIV (R32', 'DIV (M32'), 3, 6)),
    # perf, Ryzen 7 7735U: 8 nops + dec/jnz (9 macro-ops): 2 cycles per iteration (dispatch width alone: 1.5); 10 nops: 2; 12: 2.17; 14: 2.5.
    # An entry does not span a 64-byte boundary, and a 64-bit immediate uses two slots (4 x 'mov r64, imm64' + dec/jnz: 2 cycles; 7 (70 bytes): 3)
@@ -661,9 +670,9 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # iteration (4.00 predicted without this rule, 5.00 with it); 'cmpxchg r9, r8' with 8: 4.00 (3.00 -> 4.00). uops.info's throughput of
    # such instructions is about ceil(macro-ops / 4) + 1 (CMPXCHG (R64, R64), 5 macro-ops: 3; PCMPESTRM (XMM, M128, I8), 12: 4).
    # Not explained: 'vmpsadbw xmm3, xmm5, xmm9, 1' (4 macro-ops) with 6 integer instructions takes 3.00 cycles (predicted 2.00).
+   # Round 17: they are also dispatched alone, 4 macro-ops per cycle (microcodeAlone); this replaces the time of the sequencer.
    microcodeOps = 2,
    microcodeWidth = 4,
-   microcodeNextEntryOps = 4,
    # perf, Ryzen 7 7735U (microbench lb/r10b.txt): a vector value that passes between the integer domain (vpaddd, vpalignr, ...) and the
    # floating-point domain (vmaxps, vandps, vmulps, FMA, ...) arrives one cycle later in each direction: chains of 4 alternating
    # 'vpaddd'/'vmaxps', 'vpalignr'/'vmaxps' or 'vpalignr'/'vandps' take 8.0 cycles per iteration, 4 of one kind 4.0; integer shuffles,
@@ -1065,6 +1074,7 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 # A switch and back costs no cycles that the queue in front of dispatch does not hide (an extra one: -4 to -9 cycles); not modeled.
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
+MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
 MicroArchConfigs['ADL-E'].memRenamingLatestStore = True

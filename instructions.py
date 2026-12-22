@@ -805,10 +805,10 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       for instr in [instr for instr in instructions if instr.extraUops == 'move'][:nMuls]:
          instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
 
-   for forms, nCycles, nSlots in uArchConfig.microcodeDispatch:
-      for instr in instructions:
-         if instr.instrStr.startswith(forms):
-            instr.microcodeDispatch = (nCycles, nSlots)
+   for instr in instructions:
+      instr.microcodeDispatch = next(((nCycles, nSlots) for forms, nCycles, nSlots in uArchConfig.microcodeDispatch if instr.instrStr.startswith(forms)), None)
+      if uArchConfig.microcodeAlone and (instr.microcodeDispatch is None) and (instr.retireSlots > uArchConfig.microcodeOps):
+         instr.microcodeDispatch = (-(-instr.retireSlots // uArchConfig.microcodeWidth), 0)
 
    for forms, latency, divCycles in uArchConfig.divCarriedRemainder:
       for i, instr in enumerate(instructions):
