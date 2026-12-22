@@ -29,7 +29,7 @@ DATA_FROM_LATENCY_CORRECTIONS = {
 }
 
 # Corrections of single instructions for the experimental configurations: instruction string -> 'TP' (AMD) or 'TP_MS' (Intel, see
-# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's. Applied to the data of the configuration, also when it
+# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read. Applied to the data of the configuration, also when it
 # uses another one's data (ICX); found as probe forms that the random loops of the development sets (microbench dev11, dev9, fresh) mispredict
 # in the same direction, and measured as loops of one instruction (microbench mb/instr7.txt, measurements/mb/instr7_*.json).
 INSTR_CORRECTIONS = {
@@ -62,6 +62,14 @@ INSTR_CORRECTIONS = {
       # perf, Ryzen 7 7735U (ZEN3 real-loop diagnosis, independent 'mul r13' with 'xor eax, eax' between; 'mulx' with register or
       # memory source): 1.33 and 1.22 cycles per instruction (uops.info: 1)
       'MUL (R64)': {'TP': 1.33}, 'MULX (R64, R64, R64)': {'TP': 1.22}, 'MULX (R64, R64, M64)': {'TP': 1.22},
+      # perf, Ryzen 7 7735U (round 17): POPCNT, LZCNT and TZCNT with a 32- or 64-bit destination do not read it ('popcnt r8, r14' and four
+      # dependent 'add r8, r15': 1.50 cycles per iteration, 5.00 with a dependency; TZCNT 1.75; memory source the same). uops.info lists a
+      # latency of 0 from the destination, which made it an input. The 16-bit forms merge into it.
+      **{'%s (R%d, %s%d)' % (i, w, s, w): {'latDel': ('REG0',)} for i in ('POPCNT', 'LZCNT', 'TZCNT') for w in (32, 64) for s in 'RM'},
+      # perf, Ryzen 7 7735U (round 17): the merged first source of VCVTSI2SS/SD takes 3 cycles, as in the legacy forms ('vcvtsi2sd xmm0, xmm0,
+      # r14' and 'vaddsd xmm0, xmm0, xmm1': 6.00 cycles per iteration; uops.info: 0); also VCVTSD2SS and VCVTSS2SD with a memory operand
+      **{'VCVTSI2%s (XMM, XMM, %s)' % (i, s): {'lat': {('REG1', 'REG0'): 3}} for i in ('SS', 'SD') for s in ('R32', 'R64', 'M32', 'M64')},
+      'VCVTSD2SS (XMM, XMM, M64)': {'lat': {('REG1', 'REG0'): 3}}, 'VCVTSS2SD (XMM, XMM, M32)': {'lat': {('REG1', 'REG0'): 3}},
    },
    # perf, Core i7-12650H: (V)AESKEYGENASSIST 15 cycles per instruction (uops.info: 13), CMPXCHG8B 13 (11), CMPXCHG16B 16 (13.9); a chain
    # of SHA256RNDS2 through its destination: 4 cycles (uops.info: 6)
@@ -147,6 +155,9 @@ def applyInstrCorrections(arch, instrString, perfData):
    if c.get('lat'):
       perfData['lat'] = dict(perfData.get('lat', {}))
       perfData['lat'].update(c['lat'])
+   if 'latDel' in c:
+      # operands that the instruction does not read
+      perfData['lat'] = {k: v for k, v in perfData['lat'].items() if k[0] not in c['latDel']}
    return perfData
 
 AMD_ALU = 'abcd'       # ALU0-3
