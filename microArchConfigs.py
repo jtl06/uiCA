@@ -18,7 +18,7 @@ class MicroArchConfig:
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
-                fastAddDelaysAllInputs=False):
+                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -230,6 +230,9 @@ class MicroArchConfig:
       # fastAddBypassDelay: if True, a consumer that is not a fast FP add/sub gets all of its inputs that many cycles later when any of its
       # register inputs was written by one (also if that value has been ready for long); if False, only the input that the add/sub wrote is late
       self.fastAddDelaysAllInputs = fastAddDelaysAllInputs
+      # if > 0: a shift or rotate that reads a register whose value was computed by the renamer (see foldedShiftDelay) occupies its port for this
+      # many cycles
+      self.foldedShiftPortCycles = foldedShiftPortCycles
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -869,3 +872,6 @@ MicroArchConfigs['ADL-P'].aesBypassDelay = 1
 # fastAddBypassDelay applies to all inputs of the consumer (perf, Core i7-12650H P-core: a chain of eight mulps, maxps or shufps whose second
 # operand was written once by an addps, up to 200 instructions earlier or before the loop, takes one cycle more per link: 40.0 instead of 32.0)
 MicroArchConfigs['ADL-P'].fastAddDelaysAllInputs = True
+# A shift of a renamer-computed value keeps its port busy for two cycles (perf, Core i7-12650H P-core: K pairs of lea or add with an immediate and
+# shr or shrx of the result, with the loop branch: K + 0.5 cycles per iteration for K = 1 to 6; one uop per shift)
+MicroArchConfigs['ADL-P'].foldedShiftPortCycles = 2
