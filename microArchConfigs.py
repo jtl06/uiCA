@@ -1278,3 +1278,7 @@ MicroArchConfigs['ICX'].idiomWritesFlags = True
 
 # Eliminated moves and zero idioms count for the port rank (port counters behind LFENCE: 232 of 251 groups in which it matters; NOPs do not count)
 MicroArchConfigs['ICX'].portRankEliminated = True
+
+# A narrow store does not hide an older wide one to the same address from loads of other bytes ('mov [rsi], rax; mov byte ptr [rsi], cl; mov eax, [rsi+4]':
+# 5 cycles, 1 without this; 30 of 33 random loops that change within 5 %, 0 before)
+MicroArchConfigs['ICX'].storeForwardHiddenStores = True
