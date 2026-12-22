@@ -1223,6 +1223,18 @@ class ReorderBuffer:
                uop.executed = clock
 
 
+# 256-bit operations that take part in MicroArchConfig.vecMemBudget: uops on ports 0, 1 and 5 with a latency of 1; tests and moves of masks to
+# general-purpose registers; and single-source operations with a latency of 1 whose memory form has only an upper bound in the data
+BUDGET_OP_RE = re.compile(r'V(PABS[BWD]|PSHUF(D|HW|LW)|PERMILP[SD]|MOVS[HL]DUP|MOVDDUP|PTEST|TESTP[SD]|PMOVMSKB|MOVMSKP[SD])[ _]')
+
+def isBudgetVecOp(prop):
+   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop or prop.divCycles or ('YMM' not in prop.instr.instrStr):
+      return False
+   if (not prop.possiblePorts) or any((p not in ('0', '1', '5')) for p in prop.possiblePorts):
+      return False
+   return (max(prop.latencies.values(), default=1) <= 1) or (BUDGET_OP_RE.match(prop.instr.instrStr) is not None)
+
+
 class Scheduler:
    def __init__(self, uArchConfig: MicroArchConfig):
       self.uArchConfig = uArchConfig
@@ -1258,6 +1270,8 @@ class Scheduler:
       self.wbLatClasses = uArchConfig.wbLatClasses
       self.wbWaits = {} # MicroArchConfig.wbMaxOvertakes: ready uop -> number of cycles in which its result cycle was taken
       self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
+      self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
+      self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -1286,6 +1300,27 @@ class Scheduler:
       self.processPendingFences(clock)
       self.updateBlockedResources()
 
+   def getBudgetCosts(self, prop):
+      # MicroArchConfig.vecMemBudget
+      costs = self.budgetCosts.get(prop)
+      if costs is None:
+         w = self.uArchConfig.vecMemWeights
+         wide = 'M256' in prop.instr.instrStr
+         if prop.isLoadUop:
+            costs = (w[0], self.uArchConfig.memBudgetWeights[0], 1) if wide else (w[1], 0, None)
+         elif prop.isStoreDataUop:
+            costs = (w[2], self.uArchConfig.memBudgetWeights[1], 1) if wide else (w[3], 0, None)
+         elif isBudgetVecOp(prop):
+            costs = (100, 0, 0)
+         else:
+            costs = (0, 0, None)
+         self.budgetCosts[prop] = costs
+      return costs
+
+   def mayDispatch(self, uop):
+      account = self.getBudgetCosts(uop.prop)[2]
+      return (account is None) or (self.budgets[account] > 0)
+
    def dispatchUops(self, clock):
       applicablePorts = self.allPortsList[:]
 
@@ -1309,6 +1344,12 @@ class Scheduler:
          if uop2.prop.isLoadUop and uop3.prop.isLoadUop and (('M256' in uop2.instrI.instr.instrStr) or ('M256' in uop3.instrI.instr.instrStr)):
             applicablePorts.remove('3' if uop2.idx < uop3.idx else '2')
 
+      vecMemBudget = self.uArchConfig.vecMemBudget
+      if vecMemBudget:
+         self.budgets = [min(b + vecMemBudget, self.uArchConfig.vecMemBudgetCap) for b in self.budgets]
+         # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
+         applicablePorts.sort(key=lambda p: (p in ('0', '1', '5'), self.readyQueue[p][0][0] if self.readyQueue[p] else 0))
+
       uopsDispatched = []
       for port in applicablePorts:
          queue = self.readyQueue[port]
@@ -1325,6 +1366,8 @@ class Scheduler:
             taken = self.wbTaken[port]
             uop = None
             for e in sorted(queue):
+               if vecMemBudget and not self.mayDispatch(e[1]):
+                  continue
                lats = e[1].prop.latencies
                wbCycle = clock + max(lats.values()) if lats else None
                if self.wbGprOnly: # MicroArchConfig.wbGprOnly: the cycle in which the general-purpose register result is written
@@ -1348,8 +1391,20 @@ class Scheduler:
             if uop is None:
                continue
             self.wbWaits.pop(uop, None)
+         elif vecMemBudget and not self.mayDispatch(queue[0][1]):
+            # the oldest ready uop that does not wait for the account
+            e = min((e for e in queue if self.mayDispatch(e[1])), default=None)
+            if e is None:
+               continue
+            uop = e[1]
+            queue.remove(e); heapify(queue)
          else:
             uop = heappop(queue)[1]
+
+         if vecMemBudget:
+            c0, c1, _ = self.getBudgetCosts(uop.prop)
+            self.budgets[0] -= c0
+            self.budgets[1] -= c1
 
          uop.dispatched = clock
          self.uops.remove(uop)

@@ -18,7 +18,8 @@ class MicroArchConfig:
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
-                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0):
+                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
+                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0)):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -236,6 +237,15 @@ class MicroArchConfig:
       # if > 0: an unlaminated uop (one entry of the instruction queue, several issue slots) can only be issued if it is one of the first this many
       # entries that are issued in the cycle; otherwise it starts the next issue group
       self.unlaminatedStartEntries = unlaminatedStartEntries
+      # if > 0: 256-bit operations share a budget per cycle with loads and stores. Each cycle adds vecMemBudget to each of two accounts (which
+      # hold at most vecMemBudgetCap); a uop that needs an account is only dispatched while it is above 0, and its weight is subtracted (the
+      # account may become negative). First account: a load or store-data uop takes its weight in vecMemWeights (256-bit load, narrower load,
+      # 256-bit store, narrower store) but does not wait; a 256-bit operation of the class isBudgetVecOp (uiCA.py) takes 100 and waits. Second
+      # account: 256-bit loads and store-data uops take memBudgetWeights (load, store) and wait.
+      self.vecMemBudget = vecMemBudget
+      self.vecMemBudgetCap = vecMemBudgetCap
+      self.vecMemWeights = vecMemWeights
+      self.memBudgetWeights = memBudgetWeights
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -881,3 +891,12 @@ MicroArchConfigs['ADL-P'].foldedShiftPortCycles = 2
 # An unlaminated uop is one of the first three queue entries of its issue group (perf, Core i7-12650H P-core: loops of nops with one to four
 # 'cmp byte ptr [rdi+r13], 1' or 'vpaddb xmm, xmm, [rdi+r13]' at regular and random positions, 58 of 62 within 3 %; counting slots: 54)
 MicroArchConfigs['ADL-P'].unlaminatedStartEntries = 3
+# 1-cycle 256-bit operations, loads and stores together reach about 3.27 per cycle (perf, Core i7-12650H P-core: K independent vpaddq ymm and L
+# loads of 32 bytes: 6.05 cycles for K = 12, L = 8, 7.35 for L = 12; the ports would allow 4.0; 256-bit loads and stores alone: L + 1.2 S per
+# 3.27). Multiplies, FP additions, conversions, xmm operations and general-purpose instructions do not take part; loads narrower than 32 bytes
+# weigh about half. Not reproduced: 3-cycle operations in the mix relax the limit, some shuffles count. uops.info's ADL-P has a weaker limit
+# (vpaddb ymm, ymm, m256: 0.40 cycles; here 0.61), so it may depend on the processor or its microcode.
+MicroArchConfigs['ADL-P'].vecMemBudget = 327
+MicroArchConfigs['ADL-P'].vecMemBudgetCap = 500
+MicroArchConfigs['ADL-P'].vecMemWeights = (100, 50, 65, 40)
+MicroArchConfigs['ADL-P'].memBudgetWeights = (100, 120)
