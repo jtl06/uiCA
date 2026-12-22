@@ -137,6 +137,29 @@ INSTR_CORRECTIONS = {
       'VPANDD (ZMM, ZMM, M512)': {'TP_MS': 0.89},
       'SHA256RNDS2 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 4}, 'TP_MS': 3.0}, 'SHA256RNDS2 (XMM, M128)': {'lat': {('REG0', 'REG0'): 4}},
       'SHA256MSG1 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 7}, 'TP_MS': 5.0}, 'SHA256MSG1 (XMM, M128)': {'lat': {('REG0', 'REG0'): 8}},
+      # perf, Xeon Gold 6314U (round 17), cycles per gather: 256-bit and narrower ones take one cycle more than their loads (2 elements 2.0, 4 elements
+      # 3.0, 8 elements 5.0), 512-bit ones 7.1 (8 elements) and 14.2 (16)
+      'VPGATHERDD (XMM, VSIB_XMM, XMM)': {'TP_MS': 3.0}, 'VPGATHERDD (XMM, K, VSIB_XMM)': {'TP_MS': 3.0}, 'VGATHERDPS (XMM, VSIB_XMM, XMM)': {'TP_MS': 3.0}, 'VGATHERDPS (XMM, K, VSIB_XMM)': {'TP_MS': 3.0},
+      'VPGATHERDD (YMM, VSIB_YMM, YMM)': {'TP_MS': 5.0}, 'VPGATHERDD (YMM, K, VSIB_YMM)': {'TP_MS': 5.0}, 'VGATHERDPS (YMM, VSIB_YMM, YMM)': {'TP_MS': 5.0}, 'VGATHERDPS (YMM, K, VSIB_YMM)': {'TP_MS': 5.0},
+      'VPGATHERDQ (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VPGATHERDQ (XMM, K, VSIB_XMM)': {'TP_MS': 2.0}, 'VGATHERDPD (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VGATHERDPD (XMM, K, VSIB_XMM)': {'TP_MS': 2.0},
+      'VPGATHERDQ (YMM, VSIB_XMM, YMM)': {'TP_MS': 3.0}, 'VPGATHERDQ (YMM, K, VSIB_XMM)': {'TP_MS': 3.0}, 'VGATHERDPD (YMM, VSIB_XMM, YMM)': {'TP_MS': 3.0}, 'VGATHERDPD (YMM, K, VSIB_XMM)': {'TP_MS': 3.0},
+      'VPGATHERQQ (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VPGATHERQQ (XMM, K, VSIB_XMM)': {'TP_MS': 2.0}, 'VGATHERQPD (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VGATHERQPD (XMM, K, VSIB_XMM)': {'TP_MS': 2.0},
+      'VPGATHERQQ (YMM, VSIB_YMM, YMM)': {'TP_MS': 3.0}, 'VPGATHERQQ (YMM, K, VSIB_YMM)': {'TP_MS': 3.0}, 'VGATHERQPD (YMM, VSIB_YMM, YMM)': {'TP_MS': 3.0}, 'VGATHERQPD (YMM, K, VSIB_YMM)': {'TP_MS': 3.0},
+      'VPGATHERQD (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VPGATHERQD (XMM, K, VSIB_XMM)': {'TP_MS': 2.0}, 'VGATHERQPS (XMM, VSIB_XMM, XMM)': {'TP_MS': 2.0}, 'VGATHERQPS (XMM, K, VSIB_XMM)': {'TP_MS': 2.0},
+      'VPGATHERQD (XMM, VSIB_YMM, XMM)': {'TP_MS': 3.0}, 'VPGATHERQD (XMM, K, VSIB_YMM)': {'TP_MS': 3.0}, 'VGATHERQPS (XMM, VSIB_YMM, XMM)': {'TP_MS': 3.0}, 'VGATHERQPS (XMM, K, VSIB_YMM)': {'TP_MS': 3.0},
+      'VPGATHERDD (ZMM, K, VSIB_ZMM)': {'TP_MS': 14.2},
+      'VGATHERDPS (ZMM, K, VSIB_ZMM)': {'TP_MS': 14.2},
+      'VPGATHERDQ (ZMM, K, VSIB_YMM)': {'TP_MS': 7.1},
+      'VGATHERDPD (ZMM, K, VSIB_YMM)': {'TP_MS': 7.1},
+      'VPGATHERQQ (ZMM, K, VSIB_ZMM)': {'TP_MS': 7.1},
+      'VGATHERQPD (ZMM, K, VSIB_ZMM)': {'TP_MS': 7.1},
+      'VPGATHERQD (YMM, K, VSIB_ZMM)': {'TP_MS': 7.1},
+      'VGATHERQPS (YMM, K, VSIB_ZMM)': {'TP_MS': 7.1},
+      # perf, Xeon Gold 6314U (round 17): KMOVQ to a register and back 4.00 cycles (without a latency in the data: 2); KORTEST or KTEST, ADC, KMOVQ
+      # back 5.00 (3), all widths. Chains give only sums; KMOVQ to a register conflicts neither with VMOVD nor with VMOVMSKPS (3 in the data) for
+      # its result cycle, so it has their latency, KMOVQ into the mask keeps its 1 cycle, and KORTEST and KTEST follow from the sums.
+      'KMOVQ (R64, K)': {'lat': {('REG1', 'REG0'): 3}},
+      **{'%s%s (K, K)' % (i, w): {'lat': {('REG0', 'REG2'): 3, ('REG1', 'REG2'): 3}} for i in ('KORTEST', 'KTEST') for w in 'BWDQ'},
       # perf, Xeon Gold 6314U (round 17): ADC and SBB to memory are the same for all operand sizes: chains of 2, 4 and 8 through the carry flag take
       # 2.65, 6.0, 14.4 cycles with a register source and 4.2, 8.3, 16.5 with an immediate. RKL's data differ: 4, 8, 16 for ADC (M64, R64), M16 and
       # M8, and 6, 12, 24 for the other forms. With 6 cycles from the carry flag to memory (REG1 of the register forms, REG0 of the immediate forms),
@@ -173,6 +196,49 @@ def applyZmmPort5(arch, instrString, perfData):
    perfData = dict(perfData)
    perfData['ports'] = {('05' if p == '0' else p): n for p, n in ports.items()}
    return perfData
+
+# Configurations with the data of Rocket Lake: for 62 read-modify-write forms (INC, DEC, NOT, shifts and rotates by an immediate, BTC, BTR, BTS) its
+# ports with an indexed address have a second store-data uop and more ALU uops than the base form; ICL has the same ports for both. perf,
+# Xeon Gold 6314U (round 17), four instructions with an indexed address per iteration: 3.00 cycles, as without an index (predicted 4.0 to 4.5);
+# one at a fixed indexed address 6.0 to 7.5 (predicted 1.0 to 1.5: the chain through memory is lost). The uop counts of the indexed forms are right.
+INDEXED_PORTS_OF_BASE_FORM = ('ICX',)
+
+# Forms for which a configuration that uses another microarchitecture's data (MicroArchConfig.dataFrom) takes the entry of a third one:
+# (name of the data, regular expression that the uops.info string matches from its start). ICX, gathers: uops.info measured Rocket Lake with
+# the microcode that mitigates Gather Data Sampling (VPGATHERDD YMM: 19 microcoded uops, 26.9 cycles). The ICL entries are from before it.
+# perf, Xeon Gold 6314U without the mitigation (round 17), cycles per gather, VEX and EVEX: 4 x 32 bits 3.0, 8 x 32 bits 5.0, 2 elements 2.0,
+# 4 x 64 bits 3.0; latency through the index 22 to 26. A machine with the mitigation is much slower than this.
+INSTR_DATA_FROM = {
+   'ICX': ('ICL', r'VP?GATHER(D|Q)(D|Q|PS|PD) \('),
+}
+
+# ADL-P (perf, Core i7-12650H, round 17). Read-modify-write forms whose ports with an indexed address hold more uops than their own uop count
+# (4 uops executed for every one of 36 add/sub/and/or/xor/shl forms, with and without an index; the surplus in uops.info are uops dispatched again
+# while they waited for the forwarded store): the ports of the base form; locked instructions are left as they are (not measured). DIV and IDIV:
+# one more uop on ports 0156B (16-bit operands: three), and the missing load of the 8-bit memory forms. Square roots of double precision: the
+# divider is busy for 6 cycles (128 bits and scalar) or 12 (256 bits), and the latency is 5 cycles longer (general operands; 0 and 4.0 are faster).
+def applyADLPCorrections(instrString, perfData):
+   pd = dict(perfData)
+   iclass = instrString.split()[0]
+   ports, portsI = pd.get('ports'), pd.get('ports_I')
+   if (ports and portsI and ('49' in ports) and (pd.get('uops') == pd.get('uops_I') == sum(ports.values()) < sum(portsI.values()))
+         and ('LOCK' not in instrString) and not instrString.startswith(('XCHG', 'XSAVE', 'POP'))):
+      pd['ports_I'] = dict(ports)
+   if iclass in ('DIV', 'IDIV'):
+      for k in ('ports', 'ports_I'):
+         if '1' in pd.get(k, {}):
+            pd[k] = dict(pd[k])
+            if '(M8)' in instrString:
+               pd[k].setdefault('23A', 1)
+            pd[k]['0156B'] = 3 if '16' in instrString else 1
+   if re.match(r'V?SQRT[SP]D', instrString) and ('ZMM' not in instrString):
+      pd['divC'] = 12 if 'YMM' in instrString else 6
+      if 'TP' in pd:
+         pd['TP'] = pd['divC']
+      for k in ('lat', 'lat_SR'):
+         if k in pd:
+            pd[k] = {ops: (v + 5 if v >= 13 else v) for ops, v in pd[k].items()}
+   return pd
 
 def applyInstrCorrections(arch, instrString, perfData):
    c = INSTR_CORRECTIONS.get(arch, {}).get(instrString)
@@ -688,6 +754,8 @@ def main():
                perfData['lat_SR'] = latDataSameReg
 
             perfData = applyInstrCorrections(archNode.attrib['name'], instrString, perfData)
+            if archNode.attrib['name'] == 'ADL-P':
+               perfData = applyADLPCorrections(instrString, perfData)
             perfRepr = repr(perfData)
             curPerfDataForArch = perfDataForArch[archNode.attrib['name']]
             curPerfDataForArchIdxDict = perfDataForArchIdxDict[archNode.attrib['name']]
@@ -723,8 +791,25 @@ def main():
             continue
          instrDataForArch[name] = {iform: [dict(d) for d in l] for iform, l in instrDataForArch[cfg.dataFrom].items()}
          perfDataForArch[name] = list(perfDataForArch[cfg.dataFrom])
+         otherArch, otherRE = INSTR_DATA_FROM.get(name, (None, None))
+         otherEntries = {}
+         if otherArch:
+            for iform, l in instrDataForArch[otherArch].items():
+               for d in l:
+                  if re.match(otherRE, d['string']):
+                     otherEntries[(iform, d['string'], repr(sorted(attrDataForArch[otherArch][d['attr']].items())))] = perfDataForArch[otherArch][d['perfData']]
          for iform, l in instrDataForArch[name].items():
             for d in l:
+               pd = otherEntries.get((iform, d['string'], repr(sorted(attrDataForArch[cfg.dataFrom][d['attr']].items())))) if otherEntries else None
+               if pd is not None:
+                  d['perfData'] = len(perfDataForArch[name])
+                  perfDataForArch[name].append(pd)
+               pd = perfDataForArch[name][d['perfData']]
+               if (name in INDEXED_PORTS_OF_BASE_FORM) and ('ports_I' in pd) and (pd['ports_I'].get('49', 0) > pd['ports'].get('49', 0)):
+                  pd = dict(pd)
+                  del pd['ports_I']
+                  d['perfData'] = len(perfDataForArch[name])
+                  perfDataForArch[name].append(pd)
                if d['string'] in INSTR_CORRECTIONS.get(name, {}):
                   pd = applyInstrCorrections(name, d['string'], perfDataForArch[name][d['perfData']])
                   d['perfData'] = len(perfDataForArch[name])
