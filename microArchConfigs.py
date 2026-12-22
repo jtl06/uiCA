@@ -19,7 +19,7 @@ class MicroArchConfig:
                 complexAddressLoadDelay=0, sharedThroughputKeys=(),
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
-                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0)):
+                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -246,6 +246,9 @@ class MicroArchConfig:
       self.vecMemBudgetCap = vecMemBudgetCap
       self.vecMemWeights = vecMemWeights
       self.memBudgetWeights = memBudgetWeights
+      # if set (with takenBranchPort): when two iterations of a loop are issued in the same cycle, the uop of the second branch uses this port
+      # if fewer uops wait for it than for takenBranchPort
+      self.secondTakenBranchPort = secondTakenBranchPort
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -900,3 +903,7 @@ MicroArchConfigs['ADL-P'].vecMemBudget = 327
 MicroArchConfigs['ADL-P'].vecMemBudgetCap = 500
 MicroArchConfigs['ADL-P'].vecMemWeights = (100, 50, 65, 40)
 MicroArchConfigs['ADL-P'].memBudgetWeights = (100, 120)
+# Two taken loop branches per cycle, on ports 6 and 0 (perf, Core i7-12650H P-core: a loop of 3 fused uops 0.56 cycles per iteration, model without
+# this 1.00; one of 2 fused uops 0.50, model with this 0.67); the loop buffer holds 9 copies of a loop of up to 8 uops
+MicroArchConfigs['ADL-P'].secondTakenBranchPort = '0'
+MicroArchConfigs['ADL-P'].LSDUnrolling = {**MicroArchConfigs['ADL-P'].LSDUnrolling, **{n: 9 for n in range(1, 9)}}

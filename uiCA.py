@@ -1527,12 +1527,17 @@ class Scheduler:
    def addNewUops(self, clock, newUops):
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
+      nTakenBranches = 0
       for issueSlot, fusedUop in enumerate(newUops):
          for uop in fusedUop.getUnfusedUops():
             if (not uop.prop.possiblePorts) or uop.eliminated:
                continue
             if len(uop.prop.possiblePorts) == 1:
                port = uop.prop.possiblePorts[0]
+               if self.uArchConfig.secondTakenBranchPort and getattr(uop.prop.instr, 'isTakenBranchUopInstr', False):
+                  if (nTakenBranches % 2 == 1) and (self.portUsage[self.uArchConfig.secondTakenBranchPort] < self.portUsage[port]):
+                     port = self.uArchConfig.secondTakenBranchPort # MicroArchConfig.secondTakenBranchPort
+                  nTakenBranches += 1
             elif self.uArchConfig.simplePortAssignment:
                port = random.choice(uop.prop.possiblePorts)
             elif self.uArchConfig.isAMD or (self.uArchConfig.portAssignment == 'leastLoaded'):
