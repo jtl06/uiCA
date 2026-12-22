@@ -9,7 +9,7 @@ from x64_lib import *
 @lru_cache(maxsize=None)
 def memWidth(instrStr):
    # width (in bits) of the memory operand of an instruction, from its uops.info string (e.g., 'MOVZX (R32, M8)'); None if it has none
-   if instrStr.startswith(('PUSH', 'POP')): return 64
+   if instrStr.startswith(('PUSH', 'POP')) and not instrStr.startswith('POPCNT'): return 64
    m = re.search(r'\bM(\d+)\b', instrStr)
    return int(m.group(1)) if m else None
 
