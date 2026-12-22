@@ -330,6 +330,8 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # other instructions with foldedShiftDelay: beginnings of the uops.info string without a leading V. They do not hold their port (foldedShiftPortCycles)
+      self.foldedDelayInstrs = ()
       # with storeForwardFailCommit: a load of B bytes from a store of more than 8 bytes that has all of them fails to forward if they lie in more than
       # one of the pieces of max(8, B) bytes of the store
       self.storeForwardWideCross = False
@@ -1179,5 +1181,8 @@ MicroArchConfigs['ADL-P'].storeForwardEarly = True
 MicroArchConfigs['ADL-P'].storeForwardHiddenStores = True
 # (perf, Core i7-12650H P-core, round 17; 2 bytes at offset 7 do forward)
 MicroArchConfigs['ADL-P'].storeForwardWideCross = True
+# Only some units take a register and the immediate that the renamer still has to add to it (perf, Core i7-12650H P-core, round 17: 'add r11, 8' or
+# 'lea r11, [r11+8]' before the reader)
+MicroArchConfigs['ADL-P'].foldedDelayInstrs = ('BSWAP', 'BT', 'BZHI', 'BEXTR', 'CQO', 'MOVBE', 'MOVD', 'MOVQ', 'PINSR', 'CVTSI2S')
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13

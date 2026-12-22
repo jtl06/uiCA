@@ -359,8 +359,11 @@ def crossesClusters(producer, reader):
 def isFastAdd(instrStr):
    return FAST_ADD_RE.match(instrStr) is not None
 
-def getFoldedInputDelay(instr, uArchConfig: MicroArchConfig):
-   if FOLDED_SHIFT_RE.match(instr.instrStr):
+def getFoldedInputDelay(prop: UopProperties, uArchConfig: MicroArchConfig):
+   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop:
+      return 0 # an address is never late
+   instrStr = prop.instr.instrStr
+   if FOLDED_SHIFT_RE.match(instrStr) or (uArchConfig.foldedDelayInstrs and instrStr[instrStr.startswith('V'):].startswith(uArchConfig.foldedDelayInstrs)):
       return uArchConfig.foldedShiftDelay
    return 0
 
@@ -672,9 +675,7 @@ class Renamer:
                                          for op in prop.outputOperands])
                   inKeys, outKeys = prop.renameKeys
                   renameDict = self.renameDict
-                  foldedDelay = 0 # (an address is never late)
-                  if self.uArchConfig.renameImmediateFolding and not (prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop):
-                     foldedDelay = getFoldedInputDelay(prop.instr, self.uArchConfig)
+                  foldedDelay = getFoldedInputDelay(prop, self.uArchConfig) if self.uArchConfig.renameImmediateFolding else 0
                   for inpOp, isPseudo, key in inKeys:
                      if isPseudo:
                         renOp = self.curInstrPseudoOpDict[inpOp]
@@ -2005,7 +2006,7 @@ class Scheduler:
          if uop.prop.isLoadUop and splitPattern and splitPattern[uop.instrI.rnd % len(splitPattern)]:
             # a load that crosses a 64-byte line (see MicroArchConfig.splitLoadCycles)
             self.blockedResources['port' + port] = self.uArchConfig.splitLoadCycles
-         if self.uArchConfig.foldedShiftPortCycles and uop.foldedInputs:
+         if self.uArchConfig.foldedShiftPortCycles and uop.foldedInputs and FOLDED_SHIFT_RE.match(uop.prop.instr.instrStr):
             self.blockedResources['port' + port] = self.uArchConfig.foldedShiftPortCycles
          if self.uArchConfig.slow256BitMemAcc and (port == '4') and ('M256' in uop.instrI.instr.instrStr):
             self.blockedResources['port' + port] = 2
@@ -2277,7 +2278,7 @@ class Scheduler:
             if isinstance(inp, RegOperand) and all(getattr(o, 'reg', None) != inp.reg for o in uop.prop.outputOperands):
                r += self.uArchConfig.shaSrcBypassDelay
          if (uop.foldedInputs is not None) and any(o is renInpOp for o in uop.foldedInputs):
-            r += getFoldedInputDelay(uop.prop.instr, self.uArchConfig)
+            r += getFoldedInputDelay(uop.prop, self.uArchConfig)
          if self.uArchConfig.domainBypassDelay and (renInpOp.uop is not None) and (not renInpOp.uop.prop.isLoadUop) and (not uop.prop.isStoreDataUop):
             dp = vectorDomain(renInpOp.uop.prop.instr.instrStr)
             dc = vectorDomain(uop.prop.instr.instrStr)
