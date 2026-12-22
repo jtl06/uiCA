@@ -370,6 +370,9 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                if ((not mayBeEliminated) and (sameReg or not uArchConfig.experimental)
                      and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
                   continue
+               if (uArchConfig.zeroLatencyDestNotRead and ('R' not in instrD['rw'][inpN]) and outputOperandsDict
+                     and all(latData.get((inpN, o), 1) == 0 for o in outputOperandsDict.keys())):
+                  continue
                regOp = RegOperand(inpR)
                inputRegOperands.append(regOp)
                for outN, outOps in outputOperandsDict.items():

@@ -1252,6 +1252,7 @@ class Scheduler:
       self.wbTaken = {p: dict() for p in uArchConfig.wbConflictPorts} # MicroArchConfig.wbConflictPorts: result cycles taken per port
       self.wbFmaOnly = uArchConfig.wbFmaOnly # MicroArchConfig.wbFmaOnly: only results of FMA and non-FMA uops conflict
       self.wbLatClasses = uArchConfig.wbLatClasses
+      self.wbWaits = {} # MicroArchConfig.wbMaxOvertakes: ready uop -> number of cycles in which its result cycle was taken
       self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
 
    def isFull(self):
@@ -1333,10 +1334,16 @@ class Scheduler:
                   if wbCycle is not None:
                      taken.setdefault(wbCycle, set()).add(cls)
                   break
+               if self.uArchConfig.wbMaxOvertakes is not None:
+                  # MicroArchConfig.wbMaxOvertakes: cycles in which the uop waited for a free result cycle
+                  self.wbWaits[e[1]] = self.wbWaits.get(e[1], 0) + 1
+                  if self.wbWaits[e[1]] > self.uArchConfig.wbMaxOvertakes:
+                     break
             if clock % 64 == 0:
                for c in [c for c in taken if c < clock]: del taken[c]
             if uop is None:
                continue
+            self.wbWaits.pop(uop, None)
          else:
             uop = heappop(queue)[1]
 

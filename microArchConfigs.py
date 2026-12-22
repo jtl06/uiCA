@@ -16,7 +16,8 @@ class MicroArchConfig:
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
-                complexAddressLoadDelay=0, sharedThroughputKeys=()):
+                complexAddressLoadDelay=0, sharedThroughputKeys=(),
+                zeroLatencyDestNotRead=False, wbMaxOvertakes=None):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -219,6 +220,12 @@ class MicroArchConfig:
       # ((key, (prefix of an instruction's uops.info string, ...)), ...): the instructions that match a prefix share one throughput limit
       # (Instr.TPKey): each blocks it for its own TP
       self.sharedThroughputKeys = sharedThroughputKeys
+      # if True: a register operand that an instruction only writes (according to XED) is not an input if uops.info measured a latency of 0 from
+      # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers); if False, the instruction waits for the old value
+      self.zeroLatencyDestNotRead = zeroLatencyDestNotRead
+      # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
+      # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
+      self.wbMaxOvertakes = wbMaxOvertakes
       self.sameRegMoveEliminated = sameRegMoveEliminated # whether 'mov eax, eax' etc. are eliminated (only used for the experimental configurations)
 
    @property
@@ -845,3 +852,10 @@ MicroArchConfigs['ADL-P'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-P'].memRenamingAddressForms = 'baseDisp'
 MicroArchConfigs['ADL-E'].memRenamingLatestStore = True
 MicroArchConfigs['ADL-E'].memRenamingAddressForms = 'noIndexedRMW'
+# POPCNT, LZCNT and TZCNT do not read their destination (perf, Core i7-12650H, 32- and 64-bit registers, register and memory source: four adds to
+# r8 followed by 'popcnt r8, r14' take 1.4-1.5 cycles per iteration on a P-core and 1.8-1.9 on an E-core; 5.0 if it waited for r8, as BSF does)
+MicroArchConfigs['ADL-P'].zeroLatencyDestNotRead = True
+MicroArchConfigs['ADL-E'].zeroLatencyDestNotRead = True
+# Three independent popcnt and eight lea per iteration run at 3.00 cycles, port 1 executes only the popcnt. Without a limit, one lea on port 1
+# starves until it blocks the reorder buffer (predicted: 3.67). The probes are reproduced by every limit from 2 to 32 cycles.
+MicroArchConfigs['ADL-P'].wbMaxOvertakes = 16
