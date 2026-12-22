@@ -278,16 +278,14 @@ class Renamer:
 
       self.lastRegMergeIssued = None # last uop for which register merge uops were issued
 
-   def cycle(self):
+   def cycle(self, freeLoadQueueEntries=None):
       self.renamerActiveCycle += 1
 
       renamerUops = []
       nEntries = 0 # entries of the IDQ that are issued in this cycle
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
       nExtraSlots = 0 # MicroArchConfig.twoSlotIndexedMem
-      while self.IDQ:
-         lamUop = self.IDQ[0]
-
+      for lamUop in self.IDQ:
          firstUnfusedUop = lamUop.getUnfusedUops()[0]
          regMergeProps = firstUnfusedUop.prop.instr.regMergeUopPropertiesList
          if firstUnfusedUop.prop.isFirstUopOfInstr and regMergeProps:
@@ -319,6 +317,10 @@ class Renamer:
          nEntries += 1
          nExtraSlots += extraSlots
          renamerUops.extend(fusedUops)
+      if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
+         self.renamerActiveCycle -= 1
+         return [] # MicroArchConfig.loadQueueSize
+      for _ in range(nEntries):
          self.IDQ.popleft()
 
       nGPRMoveElim = 0
@@ -675,7 +677,7 @@ class FrontEnd:
    def cycle(self, clock):
       issueUops = []
       if not self.reorderBuffer.isFull() and not self.scheduler.isFull(): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
-         issueUops = self.renamer.cycle()
+         issueUops = self.renamer.cycle(self.scheduler.getFreeLoadQueueEntries(clock))
 
       for fusedUop in issueUops:
          fusedUop.issued = clock
@@ -1278,6 +1280,8 @@ class Scheduler:
       self.pendingUops = set() # dispatched, but not finished uops
       self.nFPUopsInScheduler = 0 # see MicroArchConfig.fpSchedulerSize
       self.fpNonSchedulingQueue = deque()
+      self.nLoadQueueEntries = 0 # MicroArchConfig.loadQueueSize
+      self.loadQueueReleases = [] # heap of the cycles in which entries become free
       self.pendingStoreFenceUops = deque()
       self.storeUopsSinceLastStoreFence = []
       self.pendingLoadFenceUops = deque()
@@ -1304,6 +1308,15 @@ class Scheduler:
          if c + self.uArchConfig.issueWidth > size:
             return True
       return False
+
+   def getFreeLoadQueueEntries(self, clock):
+      # MicroArchConfig.loadQueueSize
+      if not self.uArchConfig.loadQueueSize:
+         return None
+      while self.loadQueueReleases and (self.loadQueueReleases[0] <= clock):
+         heappop(self.loadQueueReleases)
+         self.nLoadQueueEntries -= 1
+      return self.uArchConfig.loadQueueSize - self.nLoadQueueEntries
 
    def cycle(self, clock, newUops):
       if clock in self.uopsReadyInCycle:
@@ -1473,6 +1486,8 @@ class Scheduler:
             self.nFPUopsInScheduler -= 1
          uopsDispatched.append(uop)
          self.pendingUops.add(uop)
+         if uop.prop.isLoadUop and self.uArchConfig.loadQueueSize:
+            heappush(self.loadQueueReleases, clock + self.uArchConfig.loadQueueHold + hasDelayedAddress(uop.prop.memAddr, self.uArchConfig))
 
          self.blockedResources['div'] += uop.prop.divCycles
          splitPattern = uop.prop.instr.splitLoadPattern
@@ -1681,6 +1696,7 @@ class Scheduler:
             groupPortUsage[port] = groupPortUsage.get(port, 0) + 1
             self.portUsage[port] += 1
             self.uops.add(uop)
+            self.nLoadQueueEntries += uop.prop.isLoadUop
             q = self.queueOfPort.get(port)
             if q is not None:
                self.queueCount[q] += 1
@@ -1798,6 +1814,12 @@ def adjustLatenciesAndAddMergeUops(instructions: List[Instr], uArchConfig: Micro
          processInstrRegOutputs(instr)
 
 
+# MicroArchConfig.complexAddressLoadDelay
+def hasDelayedAddress(memAddr, uArchConfig: MicroArchConfig):
+   return bool(uArchConfig.complexAddressLoadDelay and memAddr and memAddr.get('index')
+               and (((memAddr.get('scale') or 1) > 1) or (memAddr.get('base') and memAddr.get('disp'))))
+
+
 def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig):
    for instr in instructions:
       if instr.macroFusedWithPrevInstr:
@@ -1849,8 +1871,7 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             for outOp in outputOperands:
                uopLatencies[outOp] = max([instr.latencies[(a, outOp)] for a in instr.memAddrOperands if (a, outOp) in instr.latencies]
                                          or [uArchConfig.loadLatency])
-         if uArchConfig.complexAddressLoadDelay and memAddr and memAddr.get('index') and (
-               ((memAddr.get('scale') or 1) > 1) or (memAddr.get('base') and memAddr.get('disp'))):
+         if hasDelayedAddress(memAddr, uArchConfig):
             # MicroArchConfig.complexAddressLoadDelay
             for outOp in outputOperands:
                uopLatencies[outOp] += uArchConfig.complexAddressLoadDelay

@@ -20,7 +20,7 @@ class MicroArchConfig:
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
                 vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False,
-                memOpsPerGroup=0, aguGroupPort=None, twoSlotIndexedMem=False):
+                memOpsPerGroup=0, aguGroupPort=None, twoSlotIndexedMem=False, loadQueueSize=0, loadQueueHold=0):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -243,6 +243,11 @@ class MicroArchConfig:
       self.aguGroupPort = aguGroupPort
       # AMD: if True, some instructions of one macro-op take two slots of a dispatch group (see hasTwoIssueSlots in instructions.py); both are in the same group
       self.twoSlotIndexedMem = twoSlotIndexedMem
+      # if loadQueueSize > 0: every load uop takes one of loadQueueSize entries when it is issued, and frees it loadQueueHold cycles after it was dispatched to
+      # a port (one more with an address that complexAddressLoadDelay delays), in any order; nothing is issued in a cycle in which the next group
+      # has more load uops than there are free entries
+      self.loadQueueSize = loadQueueSize
+      self.loadQueueHold = loadQueueHold
       # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
       # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
       self.wbMaxOvertakes = wbMaxOvertakes
@@ -488,6 +493,8 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    memOpsPerGroup = 3,
    aguGroupPort = 'i',
    twoSlotIndexedMem = True,
+   loadQueueSize = 44,
+   loadQueueHold = 9,
    # perf, Ryzen 7 7735U: 8 nops + dec/jnz (9 macro-ops): 2 cycles per iteration (dispatch width alone: 1.5); 10 nops: 2; 12: 2.17; 14: 2.5.
    # An entry does not span a 64-byte boundary, and a 64-bit immediate uses two slots (4 x 'mov r64, imm64' + dec/jnz: 2 cycles; 7 (70 bytes): 3)
    opCacheEntryOps = 8,
