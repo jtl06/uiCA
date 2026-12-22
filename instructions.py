@@ -50,6 +50,7 @@ class Instr:
    endOffset = 0 # the same, relative to the start of the block
    storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
+   nInternalVecRegs = None # AMD: set by the simulator (see MicroArchConfig.vecRegMap)
    isRenamedZeroIdiom = False # AMD: see MicroArchConfig.gmZeroIdiomNoPort
    nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    microcodeDispatch = None # (D, S), see MicroArchConfig.microcodeDispatch

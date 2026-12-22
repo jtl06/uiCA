@@ -1207,7 +1207,7 @@ class FrontEnd:
 
    def cycle(self, clock):
       issueUops = []
-      if not self.reorderBuffer.isFull() and not self.scheduler.isFull() and self.reorderBuffer.memOpsFit(self.IDQ): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
+      if not self.reorderBuffer.isFull() and not self.scheduler.isFull() and self.reorderBuffer.memOpsFit(self.IDQ) and self.reorderBuffer.vecRegsFit(self.IDQ): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
          issueUops = self.renamer.cycle(self.scheduler.getFreeLoadQueueEntries(clock))
 
       for fusedUop in issueUops:
@@ -1740,6 +1740,12 @@ class ReorderBuffer:
       self.nGPRRegs = 0
       self.pendingFrees = [] # heap of (cycle from which the registers can be allocated, vector registers, general-purpose registers)
       self.regKinds = {} # fused uop -> (vector registers, general-purpose registers)
+      # MicroArchConfig.vecRegMap: name -> [number of names of its physical register] (None: zero, which needs no register), and the registers that lose a
+      # name when a fused uop retires
+      self.vecRegOfName = {'XMM%d' % i: [1] for i in range(16)}
+      self.releasedVecRegs = {}
+      if uArchConfig.vecRegMap:
+         self.nVecRegs = len(self.vecRegOfName)
       # MicroArchConfig.loadBufferSize, storeBufferSize: entries in use
       self.memBuffers = (uArchConfig.loadBufferSize is not None) or (uArchConfig.storeBufferSize is not None)
       self.nLoads = 0
@@ -1765,11 +1771,73 @@ class ReorderBuffer:
             _, v, g = heappop(self.pendingFrees)
             self.nVecRegs -= v
             self.nGPRRegs -= g
-         if (self.uArchConfig.vecRegFileSize is not None) and (self.nVecRegs + w > self.uArchConfig.vecRegFileSize):
+         if (self.uArchConfig.vecRegFileSize is not None) and (self.nVecRegs + w > self.uArchConfig.vecRegFileSize) and (not self.uArchConfig.vecRegMap):
             return True
          if (self.uArchConfig.gprRegFileSize is not None) and (self.nGPRRegs + w > self.uArchConfig.gprRegFileSize):
             return True
       return False
+
+   def vecRegsFit(self, IDQ):
+      # MicroArchConfig.vecRegMap: whether the vector registers suffice for the next issueWidth uops (must be called after isFull)
+      w = self.uArchConfig.issueWidth
+      if (not self.uArchConfig.vecRegMap) or (self.nVecRegs + w <= self.uArchConfig.vecRegFileSize):
+         return True
+      return not any(self.takesVecReg(uop) for lamUop in islice(IDQ, w) for uop in lamUop.getUnfusedUops())
+
+   def nInternalVecRegs(self, uop):
+      # MicroArchConfig.vecRegMap: registers for values inside of an instruction (they belong to its first uop)
+      if (not uop.prop.isFirstUopOfInstr) or isinstance(uop, StackSyncUop) or uop.prop.isRegMergeUop:
+         return 0
+      instr = uop.prop.instr
+      if instr.nInternalVecRegs is None:
+         n = sum(any((p in self.uArchConfig.fpPorts) for p in (prop.possiblePorts or ())) for prop in instr.UopPropertiesList
+                 if not (prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop))
+         instr.nInternalVecRegs = max(0, n - bool(instr.outputRegOperands or instr.outputFlagOperands))
+      return instr.nInternalVecRegs
+
+   def getWrittenVecRegs(self, uop):
+      # the names of vector registers that a uop writes
+      instr = uop.prop.instr
+      noUop = (instr.isRenamedZeroIdiom or uop.eliminated) and uop.prop.isFirstUopOfInstr # (such a uop has no operands)
+      return dict.fromkeys(getCanonicalReg(op.reg) for op in (instr.outputRegOperands if noUop else uop.prop.outputOperands)
+                           if isinstance(op, RegOperand) and ('MM' in op.reg))
+
+   def takesVecReg(self, uop):
+      instr = uop.prop.instr
+      return bool(self.nInternalVecRegs(uop) or ((not instr.isRenamedZeroIdiom) and (not instr.mayBeEliminated) and self.getWrittenVecRegs(uop)))
+
+   def renameVecRegs(self, fusedUop):
+      # MicroArchConfig.vecRegMap: takes the registers of a fused uop
+      released = []
+      for uop in fusedUop.getUnfusedUops():
+         instr = uop.prop.instr
+         for _ in range(self.nInternalVecRegs(uop)):
+            released.append([1])
+            self.nVecRegs += 1
+         for name in self.getWrittenVecRegs(uop):
+            if uop.eliminated:
+               source = next(getCanonicalReg(op.reg) for op in instr.inputRegOperands if 'MM' in op.reg)
+               reg = self.vecRegOfName.get(source)
+               if reg is not None:
+                  reg[0] += 1
+            elif instr.isRenamedZeroIdiom:
+               reg = None
+            else:
+               reg = [1]
+               self.nVecRegs += 1
+            if self.vecRegOfName.get(name) is not None:
+               released.append(self.vecRegOfName[name])
+            self.vecRegOfName[name] = reg
+      if released:
+         self.releasedVecRegs[fusedUop] = released
+
+   def releaseVecRegs(self, fusedUop, clock):
+      n = 0
+      for reg in self.releasedVecRegs.pop(fusedUop, ()):
+         reg[0] -= 1
+         n += (reg[0] == 0)
+      if n:
+         heappush(self.pendingFrees, (clock + 1 + self.uArchConfig.vecRegFreeDelay, n, 0))
 
    def memOpsFit(self, IDQ):
       # MicroArchConfig.loadBufferSize, storeBufferSize: whether the loads and stores of the next issueWidth uops fit
@@ -1814,6 +1882,8 @@ class ReorderBuffer:
                l, s = countLoadsAndStores(fusedUop)
                self.nLoads -= l
                self.nStores -= s
+            if self.uArchConfig.vecRegMap:
+               self.releaseVecRegs(fusedUop, clock)
             if self.regFiles:
                v, g = self.regKinds.pop(fusedUop, (0, 0))
                if v:
@@ -1845,6 +1915,8 @@ class ReorderBuffer:
             l, s = countLoadsAndStores(fusedUop)
             self.nLoads += l
             self.nStores += s
+         if self.uArchConfig.vecRegMap:
+            self.renameVecRegs(fusedUop)
          if self.regFiles:
             v = g = 0
             for uop in fusedUop.getUnfusedUops():
@@ -1860,6 +1932,8 @@ class ReorderBuffer:
                      g = 1
             if (not v) and self.takesInternalVecReg(fusedUop):
                v = 1
+            if self.uArchConfig.vecRegMap:
+               v = 0
             if v or g:
                self.regKinds[fusedUop] = (v, g)
                self.nVecRegs += v

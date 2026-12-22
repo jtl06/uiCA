@@ -275,6 +275,12 @@ class MicroArchConfig:
       #   for the same store share a cycle.
       # It replaces storeForwardFailDelay and storeForwardFailInterval and needs canonicalAddresses.
       self.storeWriteBuffer = None
+      # AMD, with vecRegFileSize: if True, the vector registers are counted with a map of names: a uop that writes a register takes a new physical one, an
+      # eliminated move gives the one of its source another name, zero idioms need none, and an instruction with several FP uops takes one for each value
+      # between them until it retires. A physical register is free vecRegFreeDelay cycles after the uop that overwrote its last name has retired. At the
+      # start 16 are in use. Only uops that take a register wait.
+      self.vecRegMap = False
+      self.fpPorts = 'klmnop' if self.isAMD else ''
       # if > 0, a load that gets its value from a 256-bit store waits this many cycles more, and the first value of vectorStoreForwardDelay holds for all
       # vector registers
       self.wideStoreForwardDelay = 0
@@ -1093,6 +1099,11 @@ MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
+# perf, Ryzen 7 7735U (round 17): moves and zero idioms take no vector register, instructions with several FP uops take more than one. The map is measured,
+# the two numbers (before: 144 and 10, without the 16 registers that are always in use) are a fit.
+MicroArchConfigs['ZEN3'].vecRegMap = True
+MicroArchConfigs['ZEN3'].vecRegFileSize = 156
+MicroArchConfigs['ZEN3'].vecRegFreeDelay = 6
 # perf, Ryzen 7 7735U (round 17): these forms with the same register as both sources take a macro-op, but no FP port and no vector register, also if they
 # write another register
 MicroArchConfigs['ZEN3'].gmZeroIdiomNoPort = ('VPXOR', 'VXORPS', 'VXORPD', 'VPANDN', 'VANDNPS', 'VANDNPD', 'VPSUBB', 'VPSUBW', 'VPSUBD', 'VPSUBQ',
