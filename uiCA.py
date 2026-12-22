@@ -1320,6 +1320,9 @@ class MicrocodeSequencer:
       elif prevUopSource == 'DSB':
          self.stalled = self.uArchConfig.DSB_MS_Stall
          self.postStall = 0
+      for prefix, afterDSB, afterMITE in self.uArchConfig.microcodeExtraCycles:
+         if uops[0].getUnfusedUops()[0].prop.instr.instrStr.startswith(prefix):
+            self.stalled += afterMITE if (prevUopSource == 'MITE') else afterDSB
 
    def isBusy(self):
       return (len(self.uopQueue) > 0) or self.stalled

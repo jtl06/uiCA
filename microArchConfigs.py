@@ -327,6 +327,9 @@ class MicroArchConfig:
       # 'mov r64, imm32' and, with renameImmediateFolding, 'add r64, imm32' and 'sub r64, imm32' with -limit <= imm < limit are handled by the renamer,
       # 'lea r64, [base+disp32]' with a displacement outside of these limits is executed (0: off)
       self.renamerImmediateLimit = 0
+      # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
+      # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
+      self.microcodeExtraCycles = ()
       # A cache line has 16 banks of 4 bytes (address bits 2 to 5), and at most two loads per cycle read the same bank (of any line). Replaces the test
       # of loadLineSlots, modeled statically in the same way (see bankLimitedLoads in instructions.py): if a bank limits the loop, the loads that always
       # read it may only use the first loadLineSlots load ports. 0: off; 1: address registers are multiples of 64; 2: loads with different address
@@ -1126,6 +1129,8 @@ MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183
 MicroArchConfigs['ADL-P'].clusterBypassDelay = 1
 # Loops that append with a data-dependent step read what they wrote last (perf, Core i7-12650H P-core, round 17; mean error of 52 loops 76 -> 14 %)
 MicroArchConfigs['ADL-P'].storeForwardAppend = True
+# AESKEYGENASSIST: 13 cycles, and the front end waits (perf, Core i7-12650H P-core, round 17)
+MicroArchConfigs['ADL-P'].microcodeExtraCycles = (('AESKEYGENASSIST ', 8, 7), ('VAESKEYGENASSIST ', 8, 7))
 # SHA256RNDS2 and SHA1RNDS4 share one resource
 MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
 # MOVSS and MOVSD between two registers read the old value of their destination
