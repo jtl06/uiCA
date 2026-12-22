@@ -284,6 +284,7 @@ class Renamer:
       renamerUops = []
       nEntries = 0 # entries of the IDQ that are issued in this cycle
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
+      nExtraSlots = 0 # MicroArchConfig.twoSlotIndexedMem
       while self.IDQ:
          lamUop = self.IDQ[0]
 
@@ -303,7 +304,10 @@ class Renamer:
          if firstUnfusedUop.prop.isFirstUopOfInstr and firstUnfusedUop.prop.instr.isSerializingInstr and not self.reorderBuffer.isEmpty():
             break
          fusedUops = lamUop.getFusedUops()
-         if len(renamerUops) + len(fusedUops) > self.uArchConfig.issueWidth:
+         extraSlots = 0
+         if firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
+            extraSlots = firstUnfusedUop.prop.instr.nExtraIssueSlots
+         if len(renamerUops) + nExtraSlots + len(fusedUops) + extraSlots > self.uArchConfig.issueWidth:
             break
          if self.uArchConfig.unlaminatedStartEntries and (len(fusedUops) > 1) and (nEntries >= self.uArchConfig.unlaminatedStartEntries):
             break # MicroArchConfig.unlaminatedStartEntries
@@ -313,6 +317,7 @@ class Renamer:
                break
             nMemOps += n
          nEntries += 1
+         nExtraSlots += extraSlots
          renamerUops.extend(fusedUops)
          self.IDQ.popleft()
 

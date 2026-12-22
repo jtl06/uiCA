@@ -43,6 +43,7 @@ class Instr:
    endAddress = 0 # address of the next instruction, relative to an arbitrary origin
    storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
+   nExtraIssueSlots = 0 # see MicroArchConfig.twoSlotIndexedMem
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
                 lcpStall, implicitRSPChange, mayBeEliminated, complexDecoder, nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr,
@@ -100,6 +101,22 @@ class Instr:
 
    def isLastDecodedInstr(self):
       return (self.isNextToLastInstr and self.macroFusedWithNextInstr) or self.isLastInstr
+
+# MicroArchConfig.twoSlotIndexedMem: instructions of one macro-op with a memory operand and without a vector register that take two issue slots:
+# read-modify-writes and CMOV from memory with any address; others if the address has a base and an index, except MOVZX and 32- and 64-bit MOV from
+# memory, NOP and prefetches
+def hasTwoIssueSlots(instr):
+   mem = instr.inputMemOperands + instr.outputMemOperands
+   if (not mem) or (instr.retireSlots > 1) or any('MM' in op.reg for op in instr.inputRegOperands + instr.outputRegOperands):
+      return False
+   mnemonic = instr.instrStr.split(' ')[0]
+   if (instr.inputMemOperands and instr.outputMemOperands) or mnemonic.startswith('CMOV'):
+      return True
+   if not any(m.memAddr.get('base') and m.memAddr.get('index') for m in mem):
+      return False
+   if mnemonic.startswith(('NOP', 'PREFETCH')) or (mnemonic == 'MOVZX'):
+      return False
+   return not (instr.inputMemOperands and (mnemonic == 'MOV') and (memWidth(instr.instrStr) in (32, 64)))
 
 class UnknownInstr(Instr):
    def __init__(self, asm, opcode, posNominalOpcode):
@@ -638,6 +655,10 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
       for instr in [instr for instr in instructions if instr.extraUops == 'move'][:nMuls]:
          instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
+
+   if uArchConfig.twoSlotIndexedMem:
+      for instr in instructions:
+         instr.nExtraIssueSlots = int(hasTwoIssueSlots(instr))
 
    if uArchConfig.storeCommitRule:
       from utils import storeCommitCycles
