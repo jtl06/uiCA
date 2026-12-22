@@ -656,6 +656,8 @@ class Renamer:
                            uop.memRenamingBlocked = True
                      if self.uArchConfig.storeForwardFailCommit and self.canonicalAddr and key is not None:
                         self.findBlockingStore(uop, sbe)
+                        if self.uArchConfig.storeForwardWideCross and (not uop.forwardFails):
+                           self.checkPiecesOfWideStore(uop, overlapOffset if (uop.storeBufferEntry is sbe) else None)
                         if isAppend and uop.forwardFails and (uop.storeBufferEntry is sbe):
                            uop.waitStore = sbe
                            uop.failSerial = None
@@ -785,6 +787,21 @@ class Renamer:
          return op.flags
       else:
          return None
+
+   def checkPiecesOfWideStore(self, uop, distance):
+      # MicroArchConfig.storeForwardWideCross. distance: of the load from the first byte of its store (None: from the canonical addresses)
+      store = uop.storeBufferEntry
+      nBytes = (accessWidth(uop.prop.instr) or 0) // 8
+      if (store is None) or (not nBytes) or ((store.width or 0) <= 64):
+         return
+      if distance is None:
+         distance = (self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)[1] - store.offset) % CanonicalAddresses.M64
+      piece = max(8, nBytes)
+      if distance // piece != (distance + nBytes - 1) // piece:
+         uop.waitStore = store
+         uop.forwardFails = True
+         uop.failSerial = None
+         uop.memRenamingBlocked = True
 
    def recordAppendStore(self, operand, address, sbe):
       # MicroArchConfig.storeForwardAppend. A store completes the possible pairs whose load read last from its address; any other store leaves these

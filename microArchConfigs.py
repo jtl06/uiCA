@@ -330,6 +330,9 @@ class MicroArchConfig:
       # (beginning of the uops.info string, cycles after the uop cache, cycles after the decoders): the microcode sequencer starts that much later than
       # DSB_MS_Stall (after the uop cache) or 1 cycle (after the decoders)
       self.microcodeExtraCycles = ()
+      # with storeForwardFailCommit: a load of B bytes from a store of more than 8 bytes that has all of them fails to forward if they lie in more than
+      # one of the pieces of max(8, B) bytes of the store
+      self.storeForwardWideCross = False
       # with storeForwardFailCommit: a load reads from the youngest store that wrote one of its bytes also if a later, narrower store to the address of
       # this store wrote none of them (as long as both are not yet in the cache)
       self.storeForwardHiddenStores = False
@@ -1174,5 +1177,7 @@ MicroArchConfigs['ADL-P'].memRenamingRulesForAll = True
 MicroArchConfigs['ADL-P'].storeForwardEarly = True
 # A narrow store does not hide the other bytes of a wider one before it at the same address (perf, Core i7-12650H P-core, round 17)
 MicroArchConfigs['ADL-P'].storeForwardHiddenStores = True
+# (perf, Core i7-12650H P-core, round 17; 2 bytes at offset 7 do forward)
+MicroArchConfigs['ADL-P'].storeForwardWideCross = True
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
