@@ -258,6 +258,7 @@ class Renamer:
 
       self.renameDict = {}
       self.issueSlots = []
+      self.microcodeInstrI = None # the last microcoded instruction
       self.microcodeCycles = 0 # remaining cycles of the last microcoded instruction (MicroArchConfig.microcodeDispatch)
       self.microcodeSlots = 0 # slots that it takes in the next group
 
@@ -287,9 +288,12 @@ class Renamer:
 
    def cycle(self, freeLoadQueueEntries=None):
       self.issueSlots = [] # for each of renamerUops: its slot in the dispatch group
-      if self.microcodeCycles:
+      continued = bool(self.microcodeCycles)
+      if continued:
+         # only the remaining uops of the microcoded instruction
          self.microcodeCycles -= 1
-         return []
+         if not (self.IDQ and (self.IDQ[0].getUnfusedUops()[0].instrI is self.microcodeInstrI)):
+            return []
       self.renamerActiveCycle += 1
 
       renamerUops = []
@@ -319,9 +323,11 @@ class Renamer:
             if firstUnfusedUop.prop.isFirstUopOfInstr:
                if renamerUops:
                   break
-               microcoded = firstUnfusedUop.prop.instr
+               microcoded = firstUnfusedUop.instrI
                nExtraSlots = 0
-         elif microcoded:
+            elif continued:
+               nExtraSlots = 0
+         elif microcoded or continued:
             break
          elif firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
             extraSlots = firstUnfusedUop.prop.instr.nExtraIssueSlots
@@ -341,10 +347,12 @@ class Renamer:
       if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
          self.renamerActiveCycle -= 1
          return [] # MicroArchConfig.loadQueueSize
-      self.microcodeSlots = 0
+      if not continued:
+         self.microcodeSlots = 0
       if microcoded:
-         self.microcodeCycles = microcoded.microcodeDispatch[0] - 1
-         self.microcodeSlots = microcoded.microcodeDispatch[1]
+         self.microcodeInstrI = microcoded
+         self.microcodeCycles, self.microcodeSlots = microcoded.instr.microcodeDispatch
+         self.microcodeCycles -= 1
       for _ in range(nEntries):
          self.IDQ.popleft()
 
