@@ -1801,11 +1801,11 @@ class ReorderBuffer:
       return instr.nInternalVecRegs
 
    def getWrittenVecRegs(self, uop):
-      # the names of vector registers that a uop writes
+      # the name of the vector register that a uop writes (at most one: the uop of a gather that also clears the mask takes one register)
       instr = uop.prop.instr
       noUop = (instr.isRenamedZeroIdiom or uop.eliminated) and uop.prop.isFirstUopOfInstr # (such a uop has no operands)
-      return dict.fromkeys(getCanonicalReg(op.reg) for op in (instr.outputRegOperands if noUop else uop.prop.outputOperands)
-                           if isinstance(op, RegOperand) and ('MM' in op.reg))
+      return [getCanonicalReg(op.reg) for op in (instr.outputRegOperands if noUop else uop.prop.outputOperands)
+              if isinstance(op, RegOperand) and ('MM' in op.reg)][:1]
 
    def takesVecReg(self, uop):
       instr = uop.prop.instr
