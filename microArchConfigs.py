@@ -1155,5 +1155,10 @@ MicroArchConfigs['ADL-P'].wbFirstResult = True
 MicroArchConfigs['ADL-P'].storeForwardFailInterval = 0
 # Loads that a store of a vector register serves are forwarded, not renamed (perf, Core i7-12650H P-core, round 17)
 MicroArchConfigs['ADL-P'].memRenamingNotFromVector = True
+# These instructions get no loaded value at rename (perf, Core i7-12650H P-core, round 17: ADC, ADCX, ADOX, CMOVC, ANDN, BEXTR, BLSI, BLSR, BZHI, PDEP,
+# PEXT, RORX, SARX, SHLX; the others are assumed)
+MicroArchConfigs['ADL-P'].memRenamingExcluded = ('MOVSX', 'MOVSXD', 'ADC', 'ADCX', 'ADOX', 'SBB', 'CMOVB', 'CMOVBE', 'CMOVL', 'CMOVLE', 'CMOVNB', 'CMOVNBE',
+   'CMOVNL', 'CMOVNLE', 'CMOVNO', 'CMOVNP', 'CMOVNS', 'CMOVNZ', 'CMOVO', 'CMOVP', 'CMOVS', 'CMOVZ', 'ANDN', 'BEXTR', 'BLSI', 'BLSMSK', 'BLSR', 'BZHI', 'MULX',
+   'PDEP', 'PEXT', 'RORX', 'SARX', 'SHLX', 'SHRX')
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
