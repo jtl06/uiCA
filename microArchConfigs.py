@@ -1143,5 +1143,9 @@ MicroArchConfigs['ADL-P'].microcodeExtraCycles = (('AESKEYGENASSIST ', 8, 7), ('
 MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
 # MOVSS and MOVSD between two registers read the old value of their destination
 MicroArchConfigs['ADL-P'].movssMergeLatency = 1
+# Uops between the operations of an instruction take a vector register, too; the places of the steps for forms with 1, 2 and 3 registers (286, 142 and 93
+# fillers) give the size
+MicroArchConfigs['ADL-P'].internalUopAllocatesReg = True
+MicroArchConfigs['ADL-P'].vecRegFileSize = 292
 MicroArchConfigs['ICX'].storeForwardFailCommit = (7, 16, 7)
 MicroArchConfigs['ICX'].storeForwardFailDelay = 13
