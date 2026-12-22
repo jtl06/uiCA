@@ -1413,7 +1413,8 @@ class MicrocodeSequencer:
       elif prevUopSource == 'DSB':
          self.stalled = self.uArchConfig.DSB_MS_Stall
          self.postStall = 0
-      self.stalled += self.getExtraCycles(uops[0].getUnfusedUops()[0].instrI, prevUopSource)
+      if uops: # (RET on SKL has none)
+         self.stalled += self.getExtraCycles(uops[0].getUnfusedUops()[0].instrI, prevUopSource)
 
    def getExtraCycles(self, instrI, prevUopSource):
       # MicroArchConfig.microcodeExtraCycles, microcodeAfterOddCycles
