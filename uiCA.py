@@ -1071,15 +1071,13 @@ class Renamer:
 
    def findStoresOfBytes(self, uop, sbe, isAppend):
       # MicroArchConfig.storeWriteBuffer: sets uop.blockingStore and uop.byteStores if the youngest store that wrote a byte of the load does not have all of
-      # them. sbe: the store that the load would read from (isAppend: its first byte is the second one of that store)
+      # them. sbe: the store that the load would read from (isAppend: at an unknown distance, so it is not in byteStores)
       nBytes = (accessWidth(uop.prop.instr) or 0) // 8
       if (not nBytes) or (not uop.prop.outputOperands): # (a prefetch does not wait for a value)
          return
-      if isAppend:
-         if uop.forwardFails:
-            uop.blockingStore = sbe
-            uop.byteStores = [sbe if (b + 1 < sbe.width // 8) else None for b in range(nBytes)]
-         return
+      if isAppend and uop.forwardFails:
+         uop.blockingStore = sbe
+         uop.byteStores = [None] * nBytes
       terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, False)
       stores = self.canonicalStores.get(terms)
       if not stores:
@@ -1093,7 +1091,9 @@ class Renamer:
                   byteStores[b] = store
             store = store.replaced
       youngest = max((s for s in byteStores if s is not None), key=lambda s: s.seq, default=None)
-      if (youngest is None) or ((sbe is not None) and (sbe.seq > youngest.seq)): # (the latter: a store of unknown width)
+      if (youngest is not None) and (uop.blockingStore is not None):
+         uop.byteStores = byteStores
+      if (youngest is None) or ((sbe is not None) and (sbe.seq > youngest.seq)): # (the latter: isAppend, or a store of unknown width)
          return
       d = (youngest.offset - offset + CanonicalAddresses.M64 // 2) % CanonicalAddresses.M64 - CanonicalAddresses.M64 // 2
       if (d <= 0) and (d + youngest.width // 8 >= nBytes):
