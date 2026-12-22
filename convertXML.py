@@ -301,6 +301,14 @@ def applyICXToVecLatency(instrString, perfData):
    pd['lat'][k] -= less
    return pd
 
+# RET on Ice Lake (perf, Xeon Gold 6314U, round 17, port counters on loops with 1, 4 and 8 CALL + RET): one issue slot, a load and a branch, no store and
+# nothing from the microcode sequencer; with an immediate three slots and two uops more. The data has store uops and a microcoded one.
+RET_CORRECTIONS = {
+   'RET_NEAR': {'uops': 2, 'retSlots': 1, 'uopsMITE': 1, 'uopsMS': 0, 'ports': {'06': 1, '23': 1}},
+   'RET_NEAR_IMMw': {'uops': 4, 'retSlots': 3, 'uopsMITE': 3, 'uopsMS': 0, 'ports': {'0156': 2, '06': 1, '23': 1}},
+}
+RET_CORRECTIONS_ARCHS = ('ICL', 'TGL', 'RKL') # (and ICX, which has the data of RKL)
+
 def applyInstrCorrections(arch, instrString, perfData):
    c = INSTR_CORRECTIONS.get(arch, {}).get(instrString)
    if not c:
@@ -815,6 +823,8 @@ def main():
                perfData['lat_SR'] = latDataSameReg
 
             perfData = applyInstrCorrections(archNode.attrib['name'], instrString, perfData)
+            if (archNode.attrib['name'] in RET_CORRECTIONS_ARCHS) and (iform in RET_CORRECTIONS):
+               perfData = {**perfData, **RET_CORRECTIONS[iform]}
             if archNode.attrib['name'] == 'ADL-P':
                perfData = applyADLPCorrections(instrString, perfData)
             perfRepr = repr(perfData)
