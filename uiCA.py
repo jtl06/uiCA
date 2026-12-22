@@ -1013,7 +1013,8 @@ class Renamer:
             if (e is not None) and e.width and (d < e.width // 8) and ((found is None) or (e.seq > found.seq)):
                found, foundOffset = e, d
       if found is sbe:
-         return sbe, overlapOffset, False
+         # (its distance counts, not overlapOffset: the abstract values of the operands do not follow PUSH and POP)
+         return sbe, foundOffset, False
       return found, foundOffset, (found is not None)
 
    def findBlockingStore(self, uop, sbe):
