@@ -418,6 +418,36 @@ iteration is packed into different entries (probes: about 400 lines per entry of
 This is the likely cause of the few misses of hacl `chacha20` (14 lines per iteration at 65 iterations per call) and the SHA-256 loops that
 fit (5 lines).
 
+### Round 17: ZEN3, stores, multiplies and table corrections (`r17-zen3`)
+
+Causes found in the misses of two sets of development loops (new: 793 loops of 71 libraries, old: 961 loops of 112 libraries) and measured
+with about 7,600 generated loops (perf, Ryzen 7 7735U). Off or absent for all other CPUs: their tables are the same by value, and the output
+for 77 loops on 21 configurations is identical.
+
+- `storeCommitRule = (32, 4, 5, 4)`: stores leave the store queue in program order, one run of consecutive stores to an aligned 32-byte block
+  per cycle; a run that writes a part of a 4-byte unit written in the cycles before waits (4 cycles). `storeCommitCycles` in `utils.py`
+  computes the cycles per iteration once per loop. It replaces `storeLineRestrictedPorts` and `narrowStorePenalty` for ZEN3 and, unlike them,
+  does not delay retirement.
+- MUL, MULX and one-operand IMUL (32 and 64 bits) take five ALU slots, two of them on ALU0/3; with an indexed memory operand they are
+  microcoded (2 cycles). A move from a vector register next to one loses no slots of its own.
+- IMUL with two or three operands, CRC32, PDEP and PEXT take a second slot on any ALU, unless ALU1 is the bottleneck.
+- MOVSX and MOVSXD from memory, and loads into 8- and 16-bit registers, take an ALU slot.
+- TZCNT: both macro-ops on any ALU. POPCNT, LZCNT and TZCNT (32 and 64 bits) do not read their destination. The merged source of
+  VCVTSI2SS/SD has a latency of 3.
+
+| Step | Probes within 5 % (IMUL: 10 %) | New, per library | Old, per library |
+|---|---|---:|---:|
+| before | | 72.9 | 78.3 |
+| POPCNT, LZCNT, TZCNT, conversions | 5 of 5 (0) | 73.0 | 78.3 |
+| store queue | 341 of 394 (186) | 73.9 | 78.4 |
+| widening multiplies | 84 of 120 (34) | 75.5 | 78.4 |
+| TZCNT ports | 4 TZCNT + 14 SHLX 7.00 (9.00), measured 7.00 | 75.5 | 78.4 |
+| narrow loads | 164 of 240 (104) | 75.6 | 78.7 |
+| IMUL, CRC32, PDEP, PEXT | 209 of 220 (153) | 76.0 | 79.4 |
+
+Measured, but not adopted because the development loops do not improve: `xor r, r` without an ALU, ports of the moves between
+general-purpose and vector registers, VPERMD on the lane-crossing unit.
+
 ## 3. Validation harness (`microbench/`)
 
 - `microbench/fuzz/`: random-loop generator, perf measurement, scoring (`fuzz_report.py`), held-out sets.
