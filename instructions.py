@@ -790,15 +790,6 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                instr.portData[newPc] = instr.portData.get(newPc, 0) + n
 
    if uArchConfig.isAMD:
-      # The second slot of the 3-cycle instructions of ALU1 (AMD_ALU1_EXTRA_UOPS in convertXML.py) is lost only if ALU1 is not the bottleneck: n groups of
-      # IMUL and two dependent ADD/XOR (3 n + 1 slots) take n cycles, with a third one (4 n + 1 slots) (5 n + 1) / 4
-      alu1 = [instr for instr in instructions if instr.extraUops == 'imul']
-      if alu1:
-         slots = sum(n for instr in instructions if not instr.mayBeEliminated and not instr.macroFusedWithPrevInstr
-                     for pc, n in instr.portData.items() if set(pc) <= set('abcdq')) - len(alu1)
-         if slots <= 4 * sum(instr.portData.get('b', 0) for instr in instructions):
-            for instr in alu1:
-               instr.portData = {pc: n - (pc == 'abcd') for pc, n in instr.portData.items() if n > (pc == 'abcd')}
       # The ALU slots that a move from a vector to a general-purpose register loses (AMD_V2G_ALU_UOPS in convertXML.py) coincide with those of a
       # widening multiply (n pairs of 'movq rax, xmm14' and 'mul r15' next to k LEA: (k + 1 + 5 n) / 4 cycles, as without the moves)
       nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
