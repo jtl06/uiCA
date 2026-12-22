@@ -41,6 +41,8 @@ def microcodedPorts(iclass):
    ports['abcd'] = ports.get('abcd', 0) + AMD_MICROCODED_LOST_ALU_UOPS
    return {'ports': ports}
 
+GPR_TO_XMM_INSERTS = (('B', 'R32'), ('W', 'R32'), ('D', 'R32'), ('Q', 'R64'))
+
 # Corrections of single instructions for the experimental configurations: instruction string -> 'TP' (AMD) or 'TP_MS' (Intel, see
 # instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read, 'noFlagsR': no
 # flags are read, 'ports': the ports of its uops. Applied to the data of the configuration, also when it
@@ -86,11 +88,11 @@ INSTR_CORRECTIONS = {
       **{'%s (R%d, R%d, CL)' % (i, w, w): {**microcodedPorts(i), 'TP': 1.5, 'lat': {('REG2', 'REG3'): 2}, 'latDel': ('REG3',), 'noFlagsR': True}
          for i in ('SHLD', 'SHRD') for w in (16, 32, 64)},
    },
-   # perf, Core i7-12650H: (V)AESKEYGENASSIST 15 cycles per instruction (uops.info: 13), CMPXCHG8B 13 (11), CMPXCHG16B 16 (13.9); a chain
-   # of SHA256RNDS2 through its destination: 4 cycles (uops.info: 6)
+   # perf, Core i7-12650H: CMPXCHG8B 13 cycles per instruction (uops.info: 11), CMPXCHG16B 16 (13.9); a chain of SHA256RNDS2 through its
+   # destination: 4 cycles (uops.info: 6). (V)AESKEYGENASSIST 13 (as uops.info), and the front end waits (MicroArchConfig.microcodeExtraCycles)
    'ADL-P': {
-      'AESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 15}, 'AESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 15},
-      'VAESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 15}, 'VAESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 15},
+      'AESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 13.0}, 'AESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 13.0},
+      'VAESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 13.0}, 'VAESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 13.0},
       'CMPXCHG8B (M64)': {'TP_MS': 13}, 'CMPXCHG16B (M128)': {'TP_MS': 16},
       # perf, Core i7-12650H (ADL-P real-loop diagnosis, round trips): a move from a general-purpose to a vector register takes 1 cycle
       # (uops.info: <= 3); every round trip measured fits it (movd xmm, r32 + movd r32, xmm: 4 cycles; vpmovmskb + vmovd: 5; vpextrq +
@@ -103,7 +105,27 @@ INSTR_CORRECTIONS = {
       'VPCMPEQB (XMM, XMM, XMM)': {'lat_SR': 0}, 'VPCMPEQW (XMM, XMM, XMM)': {'lat_SR': 0}, 'VPCMPEQD (XMM, XMM, XMM)': {'lat_SR': 0},
       'VPCMPEQQ (XMM, XMM, XMM)': {'lat_SR': 0}, 'VPCMPEQB (YMM, YMM, YMM)': {'lat_SR': 0}, 'VPCMPEQW (YMM, YMM, YMM)': {'lat_SR': 0},
       'VPCMPEQD (YMM, YMM, YMM)': {'lat_SR': 0}, 'VPCMPEQQ (YMM, YMM, YMM)': {'lat_SR': 0},
-      'SHA256RNDS2 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 4}}, 'SHA256RNDS2 (XMM, M128)': {'lat': {('REG0', 'REG0'): 4}},
+      # perf, Core i7-12650H (round 17): SHA256RNDS2 and SHA1RNDS4 3 cycles per instruction, together (MicroArchConfig.sharedThroughputKeys)
+      'SHA256RNDS2 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 4}, 'TP_MS': 3.0}, 'SHA256RNDS2 (XMM, M128)': {'lat': {('REG0', 'REG0'): 4}, 'TP_MS': 3.0},
+      'SHA1RNDS4 (XMM, XMM, I8)': {'TP_MS': 3.0}, 'SHA1RNDS4 (XMM, M128, I8)': {'TP_MS': 3.0},
+      # perf, Core i7-12650H (round 17): the way from a general-purpose to a vector register takes 1 cycle also in PINSR and CVTSI2S (uops.info: 3)
+      **{'PINSR%s (XMM, %s, I8)' % (w, r): {'lat': {('REG1', 'REG0'): 2}} for w, r in GPR_TO_XMM_INSERTS},
+      **{'VPINSR%s%s (XMM, XMM, %s, I8)' % (w, e, r): {'lat': {('REG2', 'REG0'): 2}} for w, r in GPR_TO_XMM_INSERTS for e in ('', '_EVEX')},
+      'CVTSI2SS (XMM, R32)': {'lat': {('REG1', 'REG0'): 5}}, 'CVTSI2SS (XMM, R64)': {'lat': {('REG1', 'REG0'): 6}},
+      'CVTSI2SD (XMM, R32)': {'lat': {('REG1', 'REG0'): 5}}, 'CVTSI2SD (XMM, R64)': {'lat': {('REG1', 'REG0'): 5}},
+      **{'VCVTSI2S%s (XMM, XMM, %s)' % (f, r): {'lat': {('REG2', 'REG0'): l}}
+         for f, r, l in (('S', 'R32', 5), ('S_EVEX', 'R32', 5), ('S_EVEX_ER', 'R32', 5), ('S', 'R64', 6), ('S_EVEX', 'R64', 6), ('S_EVEX_ER', 'R64', 6),
+                         ('D', 'R32', 5), ('D_EVEX', 'R32', 5), ('D', 'R64', 5), ('D_EVEX', 'R64', 5), ('D_EVEX_ER', 'R64', 5))},
+      # perf, Core i7-12650H (round 17): the data of PEXTRB and PEXTRW to memory are ready as those of PEXTRD (uops.info: 19)
+      'PEXTRB (M8, XMM, I8)': {'lat': {('REG0', 'MEM0'): 5}}, 'PEXTRW_SSE4 (M16, XMM, I8)': {'lat': {('REG0', 'MEM0'): 5}},
+      'VPEXTRB (M8, XMM, I8)': {'lat': {('REG0', 'MEM0'): 5}}, 'VPEXTRW (M16, XMM, I8)': {'lat': {('REG0', 'MEM0'): 5}},
+      # perf, Core i7-12650H (round 17): ADC and SBB of an immediate to memory as the other widths; BT of two registers 1 cycle; 64-bit DIV and IDIV
+      # 14 cycles
+      'ADC (M64, I32)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M16, I8)': {'lat': {('REG0', 'MEM0'): 6}},
+      'SBB (M64, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M32, I32)': {'lat': {('REG0', 'MEM0'): 6}},
+      'BT (R64, R64)': {'lat': {('REG0', 'REG2'): 1, ('REG1', 'REG2'): 1}},
+      'DIV (R64)': {'lat': {('REG2', 'REG1'): 14}}, 'IDIV (R64)': {'lat': {('REG2', 'REG1'): 14}},
+      'DIV (M64)': {'lat': {('REG1', 'REG0'): 14}}, 'IDIV (M64)': {'lat': {('REG0', 'REG0'): 14, ('REG1', 'REG0'): 14}},
    },
    # perf, Xeon Gold 6314U (Rocket Lake data): (V)AESKEYGENASSIST 14 (12), CMPXCHG8B 13 (11); chains through the destination: SHA256RNDS2
    # 4 (6), SHA256MSG1 7 (5; with a memory operand 8)
