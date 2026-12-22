@@ -221,7 +221,7 @@ class StackSyncUop(Uop):
 
 class StoreBufferEntry:
    __slots__ = ('abstractAddress', 'uops', 'addressReadyCycle', 'dataReadyCycle', 'width', 'renamable', 'seq', 'offset', 'replaced',
-                'written', 'nWaitingLoads')
+                'written', 'nWaitingLoads', 'foldedData')
 
    def __init__(self, abstractAddress):
       self.abstractAddress = abstractAddress # (base, index, scale, disp)
@@ -236,6 +236,7 @@ class StoreBufferEntry:
       self.replaced = None # the previous wider store to the same canonical address
       self.written = None # cycle in which the store is written to the cache
       self.nWaitingLoads = 0
+      self.foldedData = False # MicroArchConfig.memRenamingFoldedOnlyMov: the renamer computed the value
 
 class RenamedOperand:
    __slots__ = ('nonRenamedOperand', 'uop', '__ready')
@@ -400,6 +401,9 @@ def forwardsEarly(load, store):
    if not isVecOp(load.instrStr):
       return not load.instrStr.startswith('MOVSX')
    return ('YMM' not in load.instrStr) and ('ZMM' not in load.instrStr) and (load.uops == 1) and (not isVecOp(store.instrStr))
+
+FOLDED_STORE_RE = re.compile(r'^(MOV|PUSH)[ _]') # see MicroArchConfig.memRenamingFoldedOnlyMov
+FOLDED_LOAD_RE = re.compile(r'^(MOV|MOVBE|POP)[ _]')
 
 class Renamer:
    def __init__(self, IDQ, reorderBuffer, uArchConfig: MicroArchConfig, initPolicy, instructions):
@@ -616,6 +620,8 @@ class Renamer:
                            self.recordAppendStore(id(uop.prop.memAddr), address, sbe)
                      if self.uArchConfig.memRenamingWidths and ((sbe.width not in self.uArchConfig.memRenamingWidths) or uop.prop.instr.instrStr.startswith('CALL')):
                         sbe.renamable = False
+                     if self.uArchConfig.memRenamingFoldedOnlyMov and FOLDED_STORE_RE.match(uop.prop.instr.instrStr):
+                        sbe.foldedData = any((getCanonicalReg(op.reg) in self.foldedWidth) for op in uop.prop.instr.inputRegOperands)
                      if self.uArchConfig.memRenamingNotFromVector and isVecOp(uop.prop.instr.instrStr):
                         sbe.renamable = False
                      if self.uArchConfig.memRenamingFoldedCheck and sbe.width:
@@ -666,6 +672,8 @@ class Renamer:
                         uop.failSerial = self.failSerial
                      if (sbe is not None) and self.uArchConfig.memRenamingWidths:
                         uop.memRenamingBlocked = (not sbe.renamable) or ((accessWidth(uop.prop.instr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
+                     if (sbe is not None) and sbe.foldedData and not (FOLDED_LOAD_RE.match(uop.prop.instr.instrStr) and (accessWidth(uop.prop.instr) == 64)):
+                        uop.memRenamingBlocked = True
                      if isAppend:
                         uop.memRenamingBlocked = True
                      elif (sbe is not None) and uop.prop.instr.memRenaming and (canonicalOnly or self.uArchConfig.memRenamingRulesForAll):
