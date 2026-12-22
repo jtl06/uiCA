@@ -119,6 +119,24 @@ INSTR_CORRECTIONS = {
       'VPANDD (ZMM, ZMM, M512)': {'TP_MS': 0.89},
       'SHA256RNDS2 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 4}, 'TP_MS': 3.0}, 'SHA256RNDS2 (XMM, M128)': {'lat': {('REG0', 'REG0'): 4}},
       'SHA256MSG1 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 7}, 'TP_MS': 5.0}, 'SHA256MSG1 (XMM, M128)': {'lat': {('REG0', 'REG0'): 8}},
+      # perf, Xeon Gold 6314U (round 17): ADC and SBB to memory are the same for all operand sizes: chains of 2, 4 and 8 through the carry flag take
+      # 2.65, 6.0, 14.4 cycles with a register source and 4.2, 8.3, 16.5 with an immediate. RKL's data differ: 4, 8, 16 for ADC (M64, R64), M16 and
+      # M8, and 6, 12, 24 for the other forms. With 6 cycles from the carry flag to memory (REG1 of the register forms, REG0 of the immediate forms),
+      # as ADC (M64, R64) has, all give 4, 8, 16. The register forms stay too slow in chains. ICL's SBB (8 cycles from memory to memory) is
+      # closer there (2.6, 4.5, 13.5), but a single one through the same memory then takes 9 cycles (measured 7.1 to 8.0, also in random loops).
+      'ADC (M32, R32)': {'lat': {('REG1', 'MEM0'): 6}},
+      'ADC (M8, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M8, I8)': {'lat': {('REG0', 'MEM0'): 6}},
+      'ADC (M16, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M16, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M16, I16)': {'lat': {('REG0', 'MEM0'): 6}},
+      'ADC (M32, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M32, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M32, I32)': {'lat': {('REG0', 'MEM0'): 6}},
+      'ADC (M64, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M64, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'ADC (M64, I32)': {'lat': {('REG0', 'MEM0'): 6}},
+      'SBB (M8, R8l)': {'lat': {('REG1', 'MEM0'): 6}},
+      'SBB (M16, R16)': {'lat': {('REG1', 'MEM0'): 6}},
+      'SBB (M32, R32)': {'lat': {('REG1', 'MEM0'): 6}},
+      'SBB (M64, R64)': {'lat': {('REG1', 'MEM0'): 6}},
+      'SBB (M8, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M8, I8)': {'lat': {('REG0', 'MEM0'): 6}},
+      'SBB (M16, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M16, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M16, I16)': {'lat': {('REG0', 'MEM0'): 6}},
+      'SBB (M32, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M32, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M32, I32)': {'lat': {('REG0', 'MEM0'): 6}},
+      'SBB (M64, 0)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M64, I8)': {'lat': {('REG0', 'MEM0'): 6}}, 'SBB (M64, I32)': {'lat': {('REG0', 'MEM0'): 6}},
    },
 }
 
