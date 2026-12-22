@@ -181,6 +181,8 @@ INSTR_CORRECTIONS = {
       # back 5.00 (3), all widths. Chains give only sums; KMOVQ to a register conflicts neither with VMOVD nor with VMOVMSKPS (3 in the data) for
       # its result cycle, so it has their latency, KMOVQ into the mask keeps its 1 cycle, and KORTEST and KTEST follow from the sums.
       'KMOVQ (R64, K)': {'lat': {('REG1', 'REG0'): 3}},
+      # perf, Xeon Gold 6314U (round 17): KMOVB, KMOVW and KMOVD to a mask register take 1 cycle, as KMOVQ (RKL data: 3)
+      **{'KMOV%s (K, R32)' % w: {'lat': {('REG1', 'REG0'): 1}} for w in 'BWD'},
       **{'%s%s (K, K)' % (i, w): {'lat': {('REG0', 'REG2'): 3, ('REG1', 'REG2'): 3}} for i in ('KORTEST', 'KTEST') for w in 'BWDQ'},
       # perf, Xeon Gold 6314U (round 17): ADC and SBB to memory are the same for all operand sizes: chains of 2, 4 and 8 through the carry flag take
       # 2.65, 6.0, 14.4 cycles with a register source and 4.2, 8.3, 16.5 with an immediate. RKL's data differ: 4, 8, 16 for ADC (M64, R64), M16 and
