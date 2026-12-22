@@ -34,7 +34,9 @@ def fusibleMemForm(prevInstr, branch, uArchConfig):
 
 class Instr:
    opCacheFields = 0 # number of immediate and displacement fields (see MicroArchConfig.opCacheEntryFields)
+   extraUops = None # 'mul', 'move': AMD instructions with uops that only occupy ports; see AMD_WIDENING_MUL_ALU_UOPS and AMD_V2G_ALU_UOPS in convertXML.py
    endAddress = 0 # address of the next instruction, relative to an arbitrary origin
+   storeCommitCycles = 0 # first store of a loop: cycles per iteration that all its stores need (see MicroArchConfig.storeCommitRule)
    uopGrouping = None # set by the simulator (see computeUopGrouping in uiCA.py)
    def __init__(self, asm, opcode, posNominalOpcode, instrStr, portData, uops, retireSlots, uopsMITE, uopsMS, divCycles, inputRegOperands, inputFlagOperands,
                 inputMemOperands, outputRegOperands, outputFlagOperands, outputMemOperands, memAddrOperands, agenOperands, latencies, TP, immediate,
@@ -493,6 +495,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                                 memAddrOperands, agenOperands, latencies, TP, immediate, lcpStall, implicitRSPChange, mayBeEliminated, complexDecoder,
                                 nAvailableSimpleDecoders, hasLockPrefix, isBranchInstr, isSerializingInstr, isLoadSerializing, isStoreSerializing,
                                 macroFusibleWith)
+            instruction.extraUops = perfData.get('extraUops')
             if uArchConfig.branchPorts and instrD['category'] in ('COND_BR', 'UNCOND_BR') and portData:
                memPorts = uArchConfig.loadPorts + uArchConfig.storeAddrPorts + uArchConfig.storeDataPorts
                newPortData = {}
@@ -610,6 +613,28 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                del instr.portData[pc]
                newPc = ''.join(p for p in uArchConfig.storeDataPorts if p not in uArchConfig.storeLineRestrictedPorts and p not in uArchConfig.vectorStoreDataPorts)
                instr.portData[newPc] = instr.portData.get(newPc, 0) + n
+
+   if uArchConfig.isAMD:
+      # The second slot of the 3-cycle instructions of ALU1 (AMD_ALU1_EXTRA_UOPS in convertXML.py) is lost only if ALU1 is not the bottleneck: n groups of
+      # IMUL and two dependent ADD/XOR (3 n + 1 slots) take n cycles, with a third one (4 n + 1 slots) (5 n + 1) / 4
+      alu1 = [instr for instr in instructions if instr.extraUops == 'imul']
+      if alu1:
+         slots = sum(n for instr in instructions if not instr.mayBeEliminated and not instr.macroFusedWithPrevInstr
+                     for pc, n in instr.portData.items() if set(pc) <= set('abcdq')) - len(alu1)
+         if slots <= 4 * sum(instr.portData.get('b', 0) for instr in instructions):
+            for instr in alu1:
+               instr.portData = {pc: n - (pc == 'abcd') for pc, n in instr.portData.items() if n > (pc == 'abcd')}
+      # The ALU slots that a move from a vector to a general-purpose register loses (AMD_V2G_ALU_UOPS in convertXML.py) coincide with those of a
+      # widening multiply (n pairs of 'movq rax, xmm14' and 'mul r15' next to k LEA: (k + 1 + 5 n) / 4 cycles, as without the moves)
+      nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
+      for instr in [instr for instr in instructions if instr.extraUops == 'move'][:nMuls]:
+         instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
+
+   if uArchConfig.storeCommitRule:
+      from utils import storeCommitCycles
+      stores = [instr for instr in instructions if instr.outputMemOperands]
+      if stores:
+         stores[0].storeCommitCycles = storeCommitCycles(instructions, uArchConfig.storeCommitRule)
 
    if uArchConfig.splitLoadCycles:
       if regBefore is None:

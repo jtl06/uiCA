@@ -285,6 +285,97 @@ class CanonicalAddresses:
       return self.__truncate(value) if (size == 32) else value
 
 
+def storeCommitCycles(instructions, rule):
+   # MicroArchConfig.storeCommitRule = (block size, unit, window, delay): the cycles per iteration that the stores of a loop need to leave the
+   # store queue. Stores leave it in program order, one run per cycle; a run is a sequence of consecutive stores to one aligned block. A
+   # store that crosses into the next block takes part in two runs; a store as wide as a block is a run of its own. A run that writes only a part
+   # of an aligned unit that another run (except the one before it) wrote less than 'window' cycles ago leaves 'delay' cycles after the run
+   # before it, instead of one.
+   # The addresses are those of CanonicalAddresses, followed over several iterations (also through pointers that are kept in memory); addresses
+   # with different terms are different blocks. The unknown terms are assumed to be multiples of 8 (or to align the widest store with these
+   # terms in the first iteration, if its offset is not), with the alignment to the block for which the stores take the fewest cycles.
+   from math import gcd
+   block, unit, window, delay = rule
+
+   def follow(nIterations):
+      canonical = CanonicalAddresses('diff', True)
+      iterations = []
+      for _ in range(nIterations):
+         stores = [] # (terms, offset, size)
+         for instr in instructions:
+            for memOp in instr.outputMemOperands:
+               size = (memWidth(instr.instrStr) or 0) // 8
+               address = canonical.getAddress(memOp.memAddr, instr, True)
+               canonical.recordStore(address, instr)
+               if size:
+                  offset = address[1] - (canonical.M64 if address[1] >= canonical.M64 // 2 else 0)
+                  stores.append((address[0], offset, size))
+            canonical.finishInstr(instr)
+         iterations.append(stores)
+      return iterations
+
+   iterations = follow(3)
+   if not iterations[0]:
+      return 0
+   # the number of iterations after which the alignments repeat
+   step = block
+   for s1, s2 in zip(iterations[1], iterations[2]):
+      if s1[0] == s2[0]:
+         step = gcd(step, s2[1] - s1[1])
+   period = max(block // step, 2)
+   iterations = follow(2 * period + 2)
+   warmup = period + 2
+
+   def cycles(start):
+      time = begin = 0
+      written = {} # (terms, unit) -> cycle
+      key = previousKey = None
+      runBytes = set()
+      wide = False
+      for it, stores in enumerate(iterations):
+         if it == warmup:
+            begin = time
+         for terms, offset, size in stores:
+            address = start.get(terms, 0) + offset
+            end = address + size
+            while address < end:
+               newKey = (terms, address // block)
+               partEnd = min(end, (newKey[1] + 1) * block)
+               if newKey != key or wide or size >= block:
+                  if key is not None:
+                     units = {}
+                     for b in runBytes:
+                        units[b // unit] = units.get(b // unit, 0) + 1
+                     nextTime = time + 1
+                     if key != previousKey and any(n < unit and nextTime - written.get((key[0], u), -window) < window for u, n in units.items()):
+                        nextTime = time + delay
+                     time = nextTime
+                     for u in units:
+                        written[(key[0], u)] = time
+                     previousKey = key
+                  key = newKey
+                  runBytes = set()
+                  wide = (size >= block)
+               runBytes.update(range(address, partEnd))
+               address = partEnd
+      return (time - begin) / float(len(iterations) - warmup)
+
+   nStores = len(iterations[0])
+   start = {}
+   best = cycles(start)
+   repeated = set(s[0] for s in iterations[0]) & set(s[0] for s in iterations[1])
+   for terms in dict.fromkeys(s[0] for s in iterations[0] if s[0] in repeated):
+      widest = max((s for s in iterations[0] if s[0] == terms), key=lambda s: s[2])
+      for r in range(-widest[1] % min(widest[2], 8), block, 8):
+         if best <= nStores / 2.0:
+            break
+         c = cycles({**start, terms: r})
+         if c < best:
+            best = c
+            start[terms] = r
+   return best
+
+
 def mayBeMemRenamed(uArchConfig: MicroArchConfig, load: Instr, loadAddr: Dict, storeAddr: Dict, isLatestStore, nStoresBetween):
    # The conditions of MicroArchConfig.memRenamingAddressForms, memRenamingLatestStore and memRenamingMaxStores for a load of an instruction with
    # Instr.memRenaming. isLatestStore: the store instruction was not executed again between the store and the load; nStoresBetween: the number of

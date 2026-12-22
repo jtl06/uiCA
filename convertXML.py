@@ -29,7 +29,7 @@ DATA_FROM_LATENCY_CORRECTIONS = {
 }
 
 # Corrections of single instructions for the experimental configurations: instruction string -> 'TP' (AMD) or 'TP_MS' (Intel, see
-# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's. Applied to the data of the configuration, also when it
+# instructions.py) throughput limit, and/or 'lat': latencies that replace uops.info's, 'latDel': operands that are not read. Applied to the data of the configuration, also when it
 # uses another one's data (ICX); found as probe forms that the random loops of the development sets (microbench dev11, dev9, fresh) mispredict
 # in the same direction, and measured as loops of one instruction (microbench mb/instr7.txt, measurements/mb/instr7_*.json).
 INSTR_CORRECTIONS = {
@@ -59,9 +59,14 @@ INSTR_CORRECTIONS = {
       'VPERMQ (YMM, YMM, I8)': {'lat': {('REG1', 'REG0'): 7}},
       # perf, Ryzen 7 7735U (ZEN3 real-loop diagnosis): a chain through the merged (first source) operand takes 3 cycles (uops.info: 0)
       'VCVTSD2SS (XMM, XMM, XMM)': {'lat': {('REG1', 'REG0'): 3}}, 'VCVTSS2SD (XMM, XMM, XMM)': {'lat': {('REG1', 'REG0'): 3}},
-      # perf, Ryzen 7 7735U (ZEN3 real-loop diagnosis, independent 'mul r13' with 'xor eax, eax' between; 'mulx' with register or
-      # memory source): 1.33 and 1.22 cycles per instruction (uops.info: 1)
-      'MUL (R64)': {'TP': 1.33}, 'MULX (R64, R64, R64)': {'TP': 1.22}, 'MULX (R64, R64, M64)': {'TP': 1.22},
+      # perf, Ryzen 7 7735U (round 17): POPCNT, LZCNT and TZCNT with a 32- or 64-bit destination do not read it ('popcnt r8, r14' and four
+      # dependent 'add r8, r15': 1.50 cycles per iteration, 5.00 with a dependency; TZCNT 1.75; memory source the same). uops.info lists a
+      # latency of 0 from the destination, which made it an input. The 16-bit forms merge into it.
+      **{'%s (R%d, %s%d)' % (i, w, s, w): {'latDel': ('REG0',)} for i in ('POPCNT', 'LZCNT', 'TZCNT') for w in (32, 64) for s in 'RM'},
+      # perf, Ryzen 7 7735U (round 17): the merged first source of VCVTSI2SS/SD takes 3 cycles, as in the legacy forms ('vcvtsi2sd xmm0, xmm0,
+      # r14' and 'vaddsd xmm0, xmm0, xmm1': 6.00 cycles per iteration; uops.info: 0); also VCVTSD2SS and VCVTSS2SD with a memory operand
+      **{'VCVTSI2%s (XMM, XMM, %s)' % (i, s): {'lat': {('REG1', 'REG0'): 3}} for i in ('SS', 'SD') for s in ('R32', 'R64', 'M32', 'M64')},
+      'VCVTSD2SS (XMM, XMM, M64)': {'lat': {('REG1', 'REG0'): 3}}, 'VCVTSS2SD (XMM, XMM, M32)': {'lat': {('REG1', 'REG0'): 3}},
    },
    # perf, Core i7-12650H: (V)AESKEYGENASSIST 15 cycles per instruction (uops.info: 13), CMPXCHG8B 13 (11), CMPXCHG16B 16 (13.9); a chain
    # of SHA256RNDS2 through its destination: 4 cycles (uops.info: 6)
@@ -147,6 +152,9 @@ def applyInstrCorrections(arch, instrString, perfData):
    if c.get('lat'):
       perfData['lat'] = dict(perfData.get('lat', {}))
       perfData['lat'].update(c['lat'])
+   if 'latDel' in c:
+      # operands that the instruction does not read
+      perfData['lat'] = {k: v for k, v in perfData['lat'].items() if k[0] not in c['latDel']}
    return perfData
 
 AMD_ALU = 'abcd'       # ALU0-3
@@ -167,14 +175,30 @@ AMD_FP_PORTS = {'0': 'k', '1': 'l', '2': 'm', '3': 'n', '4': 'o', '5': 'p'}
 AMD_PORTS_FOR_CATEGORY = {'COND_BR': 'ad', 'UNCOND_BR': 'ad', 'CALL': 'ad', 'RET': 'ad',
                           'SHIFT': 'bc', 'ROTATE': 'bc', 'CMOV': 'ad', 'SETCC': 'ad'}
 AMD_PORTS_FOR_ICLASS = {'IMUL': 'b', 'MUL': 'b', 'MULX': 'b', 'DIV': 'a', 'IDIV': 'a', 'BSF': 'b', 'BSR': 'b', 'PDEP': 'b', 'PEXT': 'b', 'CRC32': 'b',
-                        'BT': 'bc', 'BTC': 'bc', 'BTR': 'bc', 'BTS': 'bc', 'BEXTR': 'bc', 'BZHI': 'bc', 'TZCNT': 'bc', 'SHLD': 'bc', 'SHRD': 'bc',
+                        'BT': 'bc', 'BTC': 'bc', 'BTR': 'bc', 'BTS': 'bc', 'BEXTR': 'bc', 'BZHI': 'bc', 'SHLD': 'bc', 'SHRD': 'bc',
                         'SARX': 'bc', 'SHLX': 'bc', 'SHRX': 'bc', 'RORX': 'bc', 'LAHF': 'd'}
+# TZCNT: both macro-ops run on any ALU (perf, Ryzen 7 7735U, round 17: 1, 2, 4 TZCNT next to 14 SHLX, which need ALU1/2: 7.00 cycles; with one of
+# the macro-ops on ALU1/2: 7.5, 8, 9; next to LEA (k + 1 + 2 n) / 4).
 # Measured on a Ryzen 7 7735U (Zen 3+): the register/immediate forms of these instructions are fused with a subsequent jnz. We assume that
 # this holds for all conditional jumps; forms with memory operands were not measured and are treated as not fusible.
 AMD_MACRO_FUSIBLE_ICLASSES = ['CMP', 'TEST', 'ADD', 'SUB', 'AND', 'OR', 'XOR', 'INC', 'DEC']
 # SOG 19h, 2.10.2: ALU0 has branch capability, and a separate branch execution unit (BRU) is attached to scheduler 3; the BRU is the port
 # 'q' (MicroArchConfig.branchPorts)
 AMD_BRANCH_UNIT_PORT = 'q'
+# perf, Ryzen 7 7735U (round 17, 430 probes): a widening multiply (MUL, MULX and one-operand IMUL, 32 or 64 bits) uses five ALU slots, two of them on
+# ALU0/3: n multiplies next to k independent LEA (any ALU) and dec/jnz take (k + 1 + 5 n) / 4 cycles per iteration (n = 1..4, k = 0..14: e.g.,
+# n = 1, k = 8: 3.50; n = 4, k = 14: 8.75), next to k CMOV (k + 1 + 2 n) / 2 (n = 1, k = 8: 5.50; n = 4, k = 14: 11.50); next to
+# SHLX no more than the multiply itself. This also gives their own throughput (n = 1, 2, 3, 4, k = 0: 1.60, 2.67, 4.00, 5.00-5.33 cycles).
+# With an indexed memory operand they are microcoded: 2.00 cycles per instruction, three macro-ops.
+AMD_WIDENING_MUL_RE = re.compile(r'^(I?MUL \([RM](32|64)\)|MULX )')
+AMD_WIDENING_MUL_ALU_UOPS = ('ad', 'ad', 'abcd', 'abcd')
+# perf, Ryzen 7 7735U (round 17, 400 probes): a load that sign-extends, or that writes an 8- or 16-bit register, also takes an ALU slot (any ALU): n of
+# them next to k LEA and dec/jnz (k + 1 + n) / 4 cycles (n = 4: k = 2: 1.75, k = 7: 3.00; as MOVZX to 32 bits, which takes none, 1.33 and 2.00)
+AMD_NARROW_LOAD_RE = re.compile(r'^(MOVSXD? \(R\w+, M|(MOV|MOVZX) \(R(8|16)\w*, M)')
+# perf, Ryzen 7 7735U (round 17, 300 probes): the other 3-cycle instructions of ALU1 (IMUL with two or three operands, CRC32, PDEP, PEXT) take
+# one more slot on any ALU, if ALU1 is not the bottleneck (see instructions.py): n groups of IMUL and four dependent ADD/XOR with dec/jnz take
+# (1 + 6 n) / 4 cycles (n = 1..4: 1.84, 3.28, 5.00, 6.36; with one slot (1 + 5 n) / 4); three LEA that read the result (1 + 5 n) / 4 (1.58, 2.94, 4.13, 5.45). Independent LEA lose a little less.
+AMD_ALU1_EXTRA_UOPS = 1
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
@@ -357,6 +381,8 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
       # perf, Ryzen 7 7735U (three 'add', k prefetches and 'dec/jnz': 1.00 cycles for k = 0, 1, 2, for PREFETCHT0/T1/T2/NTA and
       # PREFETCHW, one macro-op each): a prefetch is a load without an ALU uop
       isPureLoad = usesVecRegs or (category in ['DATAXFER', 'POP', 'PREFETCH']) or (addrLat and min(addrLat) <= loadLatency)
+      if AMD_NARROW_LOAD_RE.match(instrString):
+         isPureLoad = False
       nALU = (macroOps - 1) if isPureLoad else macroOps
    else:
       isPureStore = (category in ['DATAXFER', 'PUSH'])
@@ -375,12 +401,28 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
    for pc in loadPcs + storeAddrPcs + ([AMD_FP_STORE_DATA if (fpStore or usesVecRegs) else AMD_STORE_DATA] * nStore) + aluPcs + fpPcs:
       portData[pc] = portData.get(pc, 0) + 1
 
+   wideningMul = (AMD_WIDENING_MUL_RE.match(instrString) is not None) and (macroOps == 2)
+   if wideningMul:
+      portData.pop(AMD_ALU, None)
+      for pc in AMD_WIDENING_MUL_ALU_UOPS:
+         portData[pc] = portData.get(pc, 0) + 1
+   oneMul = (iclass in ('IMUL', 'CRC32', 'PDEP', 'PEXT')) and (not wideningMul) and (portData.get('b') == 1)
+   if oneMul:
+      portData[AMD_ALU] = portData.get(AMD_ALU, 0) + AMD_ALU1_EXTRA_UOPS
    vecIn = any(('MM' in (o.text or '')) and o.attrib.get('r') == '1' for o in regOps)
    gprOut = any(('MM' not in (o.text or '')) and o.attrib.get('w') == '1' and o.attrib.get('suppressed', '0') != '1' for o in regOps)
    if vecIn and gprOut and not memW:
       portData[AMD_ALU] = portData.get(AMD_ALU, 0) + AMD_V2G_ALU_UOPS
    perfData = {'uops': sum(portData.values()), 'retSlots': macroOps, 'uopsMITE': macroOps, 'uopsMS': 0, 'ports': portData}
+   if wideningMul and memR:
+      perfData.update({'retSlots_I': 3, 'uopsMITE_I': 3, 'TP_I': 2.0})
 
+   if wideningMul:
+      perfData['extraUops'] = 'mul'
+   elif oneMul:
+      perfData['extraUops'] = 'imul'
+   elif vecIn and gprOut and (not memW) and ('MOVMSK' not in iclass):
+      perfData['extraUops'] = 'move'
    isRegMove = (('MOV' in instrString) and (not memOps) and (macroOps == 1) and (len(nonSuppressedOps) == 2) and latCycles and (max(latCycles) == 0)
                    and all(o.attrib.get('type') == 'reg' for o in nonSuppressedOps))
    # Memory renaming, measured on a Ryzen 7 7735U (microbench SET=rmw): read-modify-write instructions with a 32- or 64-bit memory operand that

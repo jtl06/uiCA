@@ -9,7 +9,7 @@ class MicroArchConfig:
                 moveEliminationSIMDSlots=4, moveEliminationGPRAllAliasesMustBeOverwritten=True, LSDEnabled=True, LSDUnrolling={}, fastPointerChasing=True,
                 slow256BitMemAcc=False, DSBBlockSize=32, simplePortAssignment=False, isAMD=False, loadPorts='23', storeAddrPorts='78',
                 storeDataPorts='49', fusiblePorts='237', dividerPort='0', loadLatency=5, portNames=None, experimental=False, portAssignment=None,
-                renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, opCacheMaxFields=0, memRenamingWidths=None,
+                renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, storeCommitRule=None, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, opCacheMaxFields=0, memRenamingWidths=None,
                 memRenamingExcluded=(), memRenamingFoldedCheck=False, storeForwardFailDelay=0,
                 loadValueNumbering=False, canonicalAddresses=False, canonicalMatchRenamed=True, memRenamingAddressForms='all',
                 memRenamingLatestStore=False, memRenamingMaxStores=None, memRenamingRulesForAll=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
@@ -122,6 +122,8 @@ class MicroArchConfig:
       self.vectorStoreDataPorts = vectorStoreDataPorts # store-data ports that are only used by vector stores
       # if > 0: a loop with an 8- or 16-bit store and stores to L >= 2 different cache lines takes at least L + narrowStorePenalty cycles per iteration
       self.narrowStorePenalty = narrowStorePenalty
+      # (block size, unit, window, delay): cycles per iteration in which the stores leave the store queue; see storeCommitCycles in utils.py
+      self.storeCommitRule = storeCommitRule
       # AMD (simple front end): if > 0, the op cache delivers one entry of up to this many macro-ops per cycle; an entry ends at the end of the loop
       self.opCacheEntryOps = opCacheEntryOps
       self.opCacheMaxFields = opCacheMaxFields
@@ -425,13 +427,15 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # them, not on a carried chain: 1, 2, 4 such loads per iteration take 19.0, 38.0, 78.9 cycles (before: 2, 4, 8; now 19, 38, 76);
    # an older independent 30-cycle chain does not delay them (30, 39, 88; now 30, 38, 76)
    storeForwardFailInterval = 19,
-   # perf, Ryzen 7 7735U: two stores per cycle only if they write to the same cache line ('mov [rsi], rax; mov [rsi+8], rax': 1 cycle per
-   # iteration; [rsi] and [rsi+64]: 2 cycles; four stores to different lines: 4 cycles)
-   storeLineRestrictedPorts = 't',
    vectorStoreDataPorts = 'x',
-   # perf, Ryzen 7 7735U: 'mov byte ptr [rsi], al; mov qword ptr [rsi+128], rbx': 5 cycles per iteration (32-bit instead of 8-bit store: 2; both stores in
-   # the same line: 1); with stores to 3 or 4 lines: 6 or 7 cycles, independently of the number of 8- or 16-bit stores
-   narrowStorePenalty = 3,
+   # perf, Ryzen 7 7735U (round 17, 394 store probes: 341 within 5 %, 186 with the rule before: two stores per cycle to one 64-byte line, and a constant
+   # for loops with 8- or 16-bit stores): stores leave the store queue in program order, one run of consecutive stores to an aligned 32-byte
+   # block per cycle. 'mov [rsi], rax; mov [rsi+16], rax': 1.00 cycle per iteration, [rsi] and [rsi+32]: 2.00, [rsi], [rsi+32], [rsi+8],
+   # [rsi+40]: 4.00, the same four in address order: 2.11. A run that writes a part of a 4-byte unit written in the 4 cycles before waits (a
+   # read-modify-write of the unit): 'mov byte ptr [rsi], al; mov [rsi+128], rbx': 5.00; two byte stores per iteration through a pointer that
+   # advances by 2, each followed by a store to a fixed address: 8.50 (only a store that starts a new unit does not wait); 16-bit
+   # stores in pairs that fill a unit: no wait (2.02).
+   storeCommitRule = (32, 4, 5, 4),
    # perf, Ryzen 7 7735U: 8 nops + dec/jnz (9 macro-ops): 2 cycles per iteration (dispatch width alone: 1.5); 10 nops: 2; 12: 2.17; 14: 2.5.
    # An entry does not span a 64-byte boundary, and a 64-bit immediate uses two slots (4 x 'mov r64, imm64' + dec/jnz: 2 cycles; 7 (70 bytes): 3)
    opCacheEntryOps = 8,
