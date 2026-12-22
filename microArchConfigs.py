@@ -1109,6 +1109,11 @@ MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
+# perf, Ryzen 7 7735U (round 17): the results of ALU1 (1, 3 or 4 cycles) conflict; widening multiplies claim the cycle of their first result (measured, for
+# the other instructions with two latencies a fit)
+MicroArchConfigs['ZEN3'].wbConflictPorts = 'b'
+MicroArchConfigs['ZEN3'].wbFirstResult = True
+MicroArchConfigs['ZEN3'].wbMaxOvertakes = 4
 # perf, Ryzen 7 7735U (round 17): the four integer queues. Measured: one ALU uop per queue and cycle, the choice by the entries of some cycles before, no
 # choice at the dispatch; the three numbers were chosen with probes (24 entries: also SOG 19h, 2.10.1)
 MicroArchConfigs['ZEN3'].queueBinding = (3, 3, 24)
