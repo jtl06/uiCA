@@ -1272,3 +1272,6 @@ MicroArchConfigs['ICX'].microcodeAfterOddCycles = True
 
 # {'01': 1, '5': 1} becomes {'0': 1, '5': 1} in code with ZMM registers, not {'5': 1, '0': 1} (the uop on port 5 is the last one)
 MicroArchConfigs['ICX'].zmmPortsKeepOrder = True
+
+# Zero idioms write the flags without a uop ('xor eax, eax; adc rbx, rcx' does not continue a carry chain: 4.00 cycles, 8.00 without this)
+MicroArchConfigs['ICX'].idiomWritesFlags = True
