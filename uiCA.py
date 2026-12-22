@@ -253,6 +253,7 @@ class Renamer:
       self.latestStores = {} # properties of a store-address uop -> its latest store (MicroArchConfig.memRenamingLatestStore)
 
       self.renameDict = {}
+      self.issueSlots = []
 
       # renamed operands written by current instr.
       self.curInstrRndRenameDict = {}
@@ -282,6 +283,7 @@ class Renamer:
       self.renamerActiveCycle += 1
 
       renamerUops = []
+      self.issueSlots = [] # for each of renamerUops: its slot in the dispatch group
       nEntries = 0 # entries of the IDQ that are issued in this cycle
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
       nExtraSlots = 0 # MicroArchConfig.twoSlotIndexedMem
@@ -315,6 +317,7 @@ class Renamer:
                break
             nMemOps += n
          nEntries += 1
+         self.issueSlots.extend(range(len(renamerUops) + nExtraSlots, len(renamerUops) + nExtraSlots + len(fusedUops)))
          nExtraSlots += extraSlots
          renamerUops.extend(fusedUops)
       if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
@@ -683,7 +686,7 @@ class FrontEnd:
          fusedUop.issued = clock
 
       self.reorderBuffer.cycle(clock, issueUops)
-      self.scheduler.cycle(clock, issueUops)
+      self.scheduler.cycle(clock, issueUops, self.renamer.issueSlots)
 
       if self.reorderBuffer.isFull():
          self.perfEvents.setdefault(clock, {})['RBFull'] = 1
@@ -1280,6 +1283,10 @@ class Scheduler:
       self.pendingUops = set() # dispatched, but not finished uops
       self.nFPUopsInScheduler = 0 # see MicroArchConfig.fpSchedulerSize
       self.fpNonSchedulingQueue = deque()
+      self.fpSchedulerOfPort = {p: s for s, (ports, _) in enumerate(uArchConfig.fpSchedulers) for p in ports} # MicroArchConfig.fpSchedulers
+      self.nFPSchedulerUops = [0, 0] # waiting uops per scheduler
+      self.fpPortUops = {p: 0 for p in self.fpSchedulerOfPort} # waiting uops per port
+      self.fpNextPort = [0, 0]
       self.nLoadQueueEntries = 0 # MicroArchConfig.loadQueueSize
       self.loadQueueReleases = [] # heap of the cycles in which entries become free
       self.pendingStoreFenceUops = deque()
@@ -1318,7 +1325,7 @@ class Scheduler:
          self.nLoadQueueEntries -= 1
       return self.uArchConfig.loadQueueSize - self.nLoadQueueEntries
 
-   def cycle(self, clock, newUops):
+   def cycle(self, clock, newUops, issueSlots):
       if clock in self.uopsReadyInCycle:
          for uop in self.uopsReadyInCycle[clock]:
             if uop.prop.divCycles:
@@ -1327,15 +1334,61 @@ class Scheduler:
                heappush(self.readyQueue[uop.actualPort], (uop.idx, uop))
          del self.uopsReadyInCycle[clock]
 
-      self.addNewUops(clock, newUops)
+      self.addNewUops(clock, newUops, issueSlots)
       self.dispatchUops(clock)
-      while self.fpNonSchedulingQueue and (self.nFPUopsInScheduler < self.uArchConfig.fpSchedulerSize):
-         self.nFPUopsInScheduler += 1
-         self.checkDependingUopsExecuted(self.fpNonSchedulingQueue.popleft())
+      if self.uArchConfig.fpSchedulers:
+         self.moveUopsToFPSchedulers(clock)
+      else:
+         while self.fpNonSchedulingQueue and (self.nFPUopsInScheduler < self.uArchConfig.fpSchedulerSize):
+            self.nFPUopsInScheduler += 1
+            self.checkDependingUopsExecuted(self.fpNonSchedulingQueue.popleft())
       self.processPendingUops()
       self.processNonReadyUops(clock)
       self.processPendingFences(clock)
       self.updateBlockedResources()
+
+   # MicroArchConfig.fpSchedulers
+   def getFPPorts(self, s, uop):
+      return [p for p in uop.prop.possiblePorts if p in self.uArchConfig.fpSchedulers[s][0]]
+
+   def addToFPScheduler(self, s, uop):
+      ports = self.getFPPorts(s, uop)
+      nWaiting = [self.fpPortUops[p] for p in ports]
+      port = ports[nWaiting.index(min(nWaiting))]
+      if nWaiting.count(min(nWaiting)) > 1:
+         port = ports[self.fpNextPort[s]]
+         self.fpNextPort[s] ^= 1
+      uop.actualPort = port
+      self.portUsage[port] += 1
+      self.fpPortUops[port] += 1
+      self.nFPSchedulerUops[s] += 1
+      self.checkDependingUopsExecuted(uop)
+
+   def addFPUop(self, slot, uop):
+      s = slot % 2
+      if not self.getFPPorts(s, uop):
+         s = 1 - s
+      if (not self.fpNonSchedulingQueue) and (self.nFPSchedulerUops[s] < self.uArchConfig.fpSchedulers[s][1] - self.uArchConfig.issueWidth):
+         self.addToFPScheduler(s, uop)
+      else:
+         self.fpNonSchedulingQueue.append(uop)
+
+   def moveUopsToFPSchedulers(self, clock):
+      nMoved = [0, 0]
+      for i in range(4):
+         if not self.fpNonSchedulingQueue:
+            return
+         uop = self.fpNonSchedulingQueue[0]
+         n = self.nFPSchedulerUops
+         first = ((i + clock) % 2) if (n[0] == n[1]) else int(n[1] < n[0])
+         for s in (first, 1 - first):
+            if (n[s] < self.uArchConfig.fpSchedulers[s][1]) and (nMoved[s] < 2) and self.getFPPorts(s, uop):
+               break
+         else:
+            return
+         self.fpNonSchedulingQueue.popleft()
+         nMoved[s] += 1
+         self.addToFPScheduler(s, uop)
 
    def nGPRReads(self, uop, clock):
       # MicroArchConfig.gprReadPorts: the general-purpose registers that a uop reads from the register file if it is dispatched in this cycle; the
@@ -1482,7 +1535,10 @@ class Scheduler:
          q = self.queueOfPort.get(port)
          if q is not None:
             self.queueCount[q] -= 1
-         if self.uArchConfig.fpSchedulerSize and (port in self.uArchConfig.fpSchedulerPorts):
+         if port in self.fpSchedulerOfPort:
+            self.nFPSchedulerUops[self.fpSchedulerOfPort[port]] -= 1
+            self.fpPortUops[port] -= 1
+         elif self.uArchConfig.fpSchedulerSize and (port in self.uArchConfig.fpSchedulerPorts):
             self.nFPUopsInScheduler -= 1
          uopsDispatched.append(uop)
          self.pendingUops.add(uop)
@@ -1602,7 +1658,7 @@ class Scheduler:
 
       return True
 
-   def addNewUops(self, clock, newUops):
+   def addNewUops(self, clock, newUops, issueSlots):
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
       groupPortUsage = {} # MicroArchConfig.aguGroupPort: uops of this group per port
@@ -1610,6 +1666,10 @@ class Scheduler:
       for issueSlot, fusedUop in enumerate(newUops):
          for uop in fusedUop.getUnfusedUops():
             if (not uop.prop.possiblePorts) or uop.eliminated:
+               continue
+            if any((p in self.fpSchedulerOfPort) for p in uop.prop.possiblePorts):
+               self.uops.add(uop)
+               self.addFPUop(issueSlots[issueSlot], uop)
                continue
             if len(uop.prop.possiblePorts) == 1:
                port = uop.prop.possiblePorts[0]
