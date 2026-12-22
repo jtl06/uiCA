@@ -884,13 +884,15 @@ class FrontEnd:
                   instrI.source = 'MITE'
                if self.uArchConfig.DSBBlockSize == 32:
                   B16Blocks = split32ByteBlockTo16ByteBlocks(block)
+               elif self.uArchConfig.preDecodeBlockSize == 32:
+                  B16Blocks = split64ByteBlockTo32ByteBlocks(block) # the predecoder gets 32-byte blocks
                else:
                   B16Blocks = split64ByteBlockTo16ByteBlocks(block)
                for B16Block in B16Blocks:
                   if not B16Block: continue
                   self.preDecoder.B16BlockQueue.append(deque(B16Block))
                   lastInstrI = B16Block[-1]
-                  if lastInstrI.instr.isBranchInstr and (lastInstrI.address % 16) + (len(lastInstrI.instr.opcode) // 2) > 16:
+                  if lastInstrI.instr.isBranchInstr and instrInstanceCrossesPredecBlockBoundary(lastInstrI, self.uArchConfig.preDecodeBlockSize):
                      # branch instr. ends in next block
                      self.preDecoder.B16BlockQueue.append(deque())
 
@@ -1105,11 +1107,9 @@ class PreDecoder:
                self.partialInstrI = None
 
             if not self.curBlock:
-               if len(self.B16BlockQueue) < self.uArchConfig.preDecodeBlockSize // 16:
+               if not self.B16BlockQueue:
                   return
-               self.curBlock = deque()
-               for _ in range(self.uArchConfig.preDecodeBlockSize // 16):
-                  self.curBlock.extend(self.B16BlockQueue.popleft())
+               self.curBlock = self.B16BlockQueue.popleft()
                self.stalled = max(0, sum(3 for ii in self.curBlock if ii.instr.lcpStall) - max(0, self.nonStalledPredecCyclesForCurBlock - 1))
                self.nonStalledPredecCyclesForCurBlock = 0
 
@@ -1121,8 +1121,8 @@ class PreDecoder:
             if len(self.curBlock) == 1:
                instrI = self.curBlock[0]
                if instrInstanceCrossesPredecBlockBoundary(instrI, self.uArchConfig.preDecodeBlockSize):
-                  offsetOfNominalOpcode = (instrI.address % 16) + instrI.instr.posNominalOpcode
-                  if (len(self.preDecQueue) < self.uArchConfig.preDecodeWidth) or (offsetOfNominalOpcode >= 16):
+                  offsetOfNominalOpcode = (instrI.address % self.uArchConfig.preDecodeBlockSize) + instrI.instr.posNominalOpcode
+                  if (len(self.preDecQueue) < self.uArchConfig.preDecodeWidth) or (offsetOfNominalOpcode >= self.uArchConfig.preDecodeBlockSize):
                      self.partialInstrI = instrI
                      self.curBlock.popleft()
 

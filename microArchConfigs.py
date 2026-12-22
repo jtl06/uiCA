@@ -913,3 +913,14 @@ MicroArchConfigs['ADL-P'].LSDUnrolling = {**MicroArchConfigs['ADL-P'].LSDUnrolli
 # Stores of consecutive iterations through a folded index or pointer pair on ports 4 and 9 (perf, Core i7-12650H P-core: one load and store
 # of 32 bytes per iteration with 'add rax, 32' 0.67 to 0.74 cycles, 1.00 without this; three stores of 8 bytes 1.63, 2.00 without, 1.50 with)
 MicroArchConfigs['ADL-P'].storePairFoldedOffsets = True
+# Loops that do not fit in the uop cache (perf, Core i7-12650H P-core). The decoders get 32-byte blocks, 8 instructions per cycle: bodies of NOPs of 2
+# to 8 bytes that run from the decoders within 7 % (a width of 6: up to 83 % too slow); any instruction queue of 35 or more entries gives the same.
+# Capacity: the rule of the Ice Lake work with 7 entries (of 6 uops) per set and 1 that stays, chosen on 64 random bodies of 1.5 to 20 KiB; on 64 new
+# ones 56 within 5 % (36 without). Not modeled: bodies of about 20 instructions per 64 bytes partly use the decoders from 1.5 KiB on; bodies of 800 to
+# 2,000 uops can run in either state, which differs between processes.
+MicroArchConfigs['ADL-P'].preDecodeBlockSize = 32
+MicroArchConfigs['ADL-P'].preDecodeWidth = 8
+MicroArchConfigs['ADL-P'].IQWidth = 70
+MicroArchConfigs['ADL-P'].DSBSets = 64
+MicroArchConfigs['ADL-P'].DSBSetWays = 7
+MicroArchConfigs['ADL-P'].DSBSetRetain = 1
