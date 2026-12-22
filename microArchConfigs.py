@@ -307,6 +307,10 @@ class MicroArchConfig:
       # issued while the loads (stores) of the next issueWidth uops do not fit
       self.loadBufferSize = None
       self.storeBufferSize = None
+      # with wbGprOnly: a uop without a general-purpose register result, but with flags, writes its result when the flags are ready
+      self.wbFlags = False
+      # with wbGprOnly: of two general-purpose register results (MUL, MULX), the first one counts
+      self.wbFirstResult = False
 
    @property
    def rmwForwardDelay(self):
@@ -1025,3 +1029,10 @@ MicroArchConfigs['ICX'].loadBufferSize = 128
 MicroArchConfigs['ICX'].storeBufferSize = 72
 MicroArchConfigs['ADL-P'].loadBufferSize = 192
 MicroArchConfigs['ADL-P'].storeBufferSize = 112
+# Write-back conflicts on ports 0 and 1 (perf, Xeon Gold 6314U, round 17: an older 1-cycle uop on port 0 or 1 waits for every younger 3-cycle uop of the
+# port with a general-purpose register or flag result, one cycle each, up to the 48 tried; 311 random loops within 5 %: 139 -> 159, window of
+# 5,000 cycles: 137 -> 176). Vector and mask results do not take part. No limit on the overtaking.
+MicroArchConfigs['ICX'].wbConflictPorts = '01'
+MicroArchConfigs['ICX'].wbGprOnly = True
+MicroArchConfigs['ICX'].wbFlags = True
+MicroArchConfigs['ICX'].wbFirstResult = True

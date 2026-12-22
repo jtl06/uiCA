@@ -1570,7 +1570,7 @@ class Scheduler:
             continue
          if not queue:
             continue
-         if self.uArchConfig.gprReadPorts:
+         if self.uArchConfig.gprReadPorts and (port not in self.wbTaken):
             nReads = self.nGPRReads(queue[0][1], clock)
             if nReads > gprReadsLeft:
                continue
@@ -1587,10 +1587,18 @@ class Scheduler:
                wbCycle = clock + max(lats.values()) if lats else None
                if self.wbGprOnly: # MicroArchConfig.wbGprOnly: the cycle in which the general-purpose register result is written
                   gl = [l for o, l in lats.items() if isinstance(o, RegOperand) and getCanonicalReg(o.reg) in GPRegs]
-                  wbCycle = (clock + max(gl)) if gl else None
+                  if self.uArchConfig.wbFlags and not gl: # MicroArchConfig.wbFlags
+                     gl = [l for o, l in lats.items() if isinstance(o, FlagOperand)]
+                  wbCycle = (clock + (min(gl) if self.uArchConfig.wbFirstResult else max(gl))) if gl else None
                cls = e[1].prop.instr.instrStr.upper().startswith(('VFM', 'VFNM')) if self.wbFmaOnly else 0
                if self.wbLatClasses and not cls and wbCycle is not None and wbCycle > clock + 1: cls = 2 # MicroArchConfig.wbLatClasses
                if (wbCycle is None) or not (taken.get(wbCycle, set()) - ({cls} if self.wbFmaOnly else set())):
+                  if self.uArchConfig.gprReadPorts:
+                     # MicroArchConfig.gprReadPorts: the uop that would go decides
+                     nReads = self.nGPRReads(e[1], clock)
+                     if nReads > gprReadsLeft:
+                        break
+                     gprReadsLeft -= nReads
                   uop = e[1]
                   queue.remove(e); heapify(queue)
                   if wbCycle is not None:
