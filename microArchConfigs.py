@@ -276,6 +276,10 @@ class MicroArchConfig:
       self.storeWriteBuffer = None
       # if True, an instruction that uses RSP after a PUSH, POP, CALL or RET needs no stack-synchronization uop
       self.noStackSyncUops = False
+      # AMD: if True, the ALU slots that widening multiplies and moves from a vector to a general-purpose register lose (Instr.extraUops) coincide with those
+      # of the instructions of microcodeDispatch with D > 1: for each of their D cycles, one such multiply keeps only one uop besides that of ALU1, or one
+      # such move none (a fit)
+      self.aluSlotMicrocodeCovers = False
       # AMD: if True, every other instruction with more than microcodeOps macro-ops is treated in the same way, with D = macro-ops / microcodeWidth (rounded
       # up) and S = 0
       self.microcodeAlone = False
@@ -1082,6 +1086,7 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
+MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
 MicroArchConfigs['ZEN3'].idiomWritesFlags = True # see AMD_SAME_REG_NO_UOP_RE in convertXML.py
 # Failed store forwarding (perf, Ryzen 7 7735U, round 17): the load waits until the store has entered the write buffer. The 5 entries and the block of 32
 # bytes have little support, the other numbers are from probes ('mov rax, [rsp+8]; mov [rsp+8], eax', a load that is wider than the store: 18 cycles)

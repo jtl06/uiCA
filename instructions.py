@@ -790,6 +790,14 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
                instr.portData[newPc] = instr.portData.get(newPc, 0) + n
 
    if uArchConfig.isAMD:
+      if uArchConfig.aluSlotMicrocodeCovers:
+         # MicroArchConfig.aluSlotMicrocodeCovers
+         nCycles = [next((d for forms, d, _ in uArchConfig.microcodeDispatch if instr.instrStr.startswith(forms)), 0) for instr in instructions]
+         for instr in [instr for instr in instructions if instr.extraUops in ('mul', 'move')][:sum(d for d in nCycles if d > 1)]:
+            if instr.extraUops == 'mul':
+               instr.portData = {pc: (1 if (pc == 'abcd') else n) for pc, n in instr.portData.items() if pc != 'ad'}
+            else:
+               instr.portData = {pc: n for pc, n in instr.portData.items() if not set(pc) <= set('abcd')}
       # The ALU slots that a move from a vector to a general-purpose register loses (AMD_V2G_ALU_UOPS in convertXML.py) coincide with those of a
       # widening multiply (n pairs of 'movq rax, xmm14' and 'mul r15' next to k LEA: (k + 1 + 5 n) / 4 cycles, as without the moves)
       nMuls = sum(instr.extraUops == 'mul' for instr in instructions)
