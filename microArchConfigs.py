@@ -406,6 +406,9 @@ class MicroArchConfig:
       # getAccessWeight in uiCA.py): accessWeights[1] in code with a ZMM register, accessWeights[0] in other code
       self.accessBudget = None
       self.accessWeights = ()
+      # with intDividerPort, instead of intDividerPortCycles: further cycles in which the port takes no other uop after a divide, by the size of the divisor
+      # (up to 16 bits, 32, 64); the uop that occupies the divider is then the first uop of the instruction that can only use intDividerPort
+      self.intDividerPortCyclesBySize = None
 
    @property
    def rmwForwardDelay(self):
@@ -1238,3 +1241,7 @@ MicroArchConfigs['ICX'].fmaUnitBudget = (9, 300, 2)
 # Loads and stores by their width (weights measured): about 5 accesses of up to 8 bytes per cycle, 4.4 of 16, 3.2 of 32, 1.1 of 64
 MicroArchConfigs['ICX'].accessBudget = (1000, 5000)
 MicroArchConfigs['ICX'].accessWeights = ((200, 200, 225, 313, 870), (336, 372, 444, 588, 876))
+
+# DIV and IDIV have a divider behind port 1; a 64-bit divide keeps the port busy for one more cycle (measured)
+MicroArchConfigs['ICX'].intDividerPort = '1'
+MicroArchConfigs['ICX'].intDividerPortCyclesBySize = (0, 0, 1)

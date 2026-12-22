@@ -1751,6 +1751,7 @@ def isLoopBranchUop(prop):
 
 INT_DIVIDE_RE = re.compile(r'^I?DIV[ _]') # see MicroArchConfig.intDividerPort
 INT_DIVIDE_NARROW_RE = re.compile(r'[(, ](R8[lh]|[RM](8|16))[,)]')
+INT_DIVIDE_WIDTH_RE = re.compile(r'\([RM](8|16|32|64)')
 
 class Scheduler:
    def __init__(self, uArchConfig: MicroArchConfig):
@@ -2093,8 +2094,12 @@ class Scheduler:
 
          if self.isIntDivide(uop.prop):
             self.blockedResources['intDiv'] += uop.prop.divCycles
-            narrow = INT_DIVIDE_NARROW_RE.search(uop.prop.instr.instrStr)
-            self.blockedResources['port' + port] = 1 if narrow else self.uArchConfig.intDividerPortCycles
+            if self.uArchConfig.intDividerPortCyclesBySize:
+               width = INT_DIVIDE_WIDTH_RE.search(uop.prop.instr.instrStr).group(1)
+               self.blockedResources['port' + port] = 1 + self.uArchConfig.intDividerPortCyclesBySize[{'32': 1, '64': 2}.get(width, 0)]
+            else:
+               narrow = INT_DIVIDE_NARROW_RE.search(uop.prop.instr.instrStr)
+               self.blockedResources['port' + port] = 1 if narrow else self.uArchConfig.intDividerPortCycles
          else:
             self.blockedResources['div'] += uop.prop.divCycles
          splitPattern = uop.prop.instr.splitLoadPattern
@@ -2491,6 +2496,11 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
             storeDataPcs.extend([ports]*n)
          else:
             nonMemPcs.extend([ports]*n)
+
+      if uArchConfig.intDividerPortCyclesBySize and instr.divCycles and INT_DIVIDE_RE.match(instr.instrStr) and ([uArchConfig.intDividerPort] in nonMemPcs):
+         # MicroArchConfig.intDividerPortCyclesBySize: the first uop gets the divider cycles
+         nonMemPcs.remove([uArchConfig.intDividerPort])
+         nonMemPcs.insert(0, [uArchConfig.intDividerPort])
 
       while len(storeDataPcs) > len(storeAddressPcs):
          if loadPcs:
