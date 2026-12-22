@@ -192,6 +192,9 @@ AMD_BRANCH_UNIT_PORT = 'q'
 # With an indexed memory operand they are microcoded: 2.00 cycles per instruction, three macro-ops.
 AMD_WIDENING_MUL_RE = re.compile(r'^(I?MUL \([RM](32|64)\)|MULX )')
 AMD_WIDENING_MUL_ALU_UOPS = ('ad', 'ad', 'abcd', 'abcd')
+# perf, Ryzen 7 7735U (round 17, 400 probes): a load that sign-extends, or that writes an 8- or 16-bit register, also takes an ALU slot (any ALU): n of
+# them next to k LEA and dec/jnz (k + 1 + n) / 4 cycles (n = 4: k = 2: 1.75, k = 7: 3.00; as MOVZX to 32 bits, which takes none, 1.33 and 2.00)
+AMD_NARROW_LOAD_RE = re.compile(r'^(MOVSXD? \(R\w+, M|(MOV|MOVZX) \(R(8|16)\w*, M)')
 amdStats = defaultdict(lambda: defaultdict(int))
 amdTPMismatches = defaultdict(list)
 
@@ -374,6 +377,8 @@ def getAMDPerfData(arch, XMLInstr, measurementNode, loadLatency):
       # perf, Ryzen 7 7735U (three 'add', k prefetches and 'dec/jnz': 1.00 cycles for k = 0, 1, 2, for PREFETCHT0/T1/T2/NTA and
       # PREFETCHW, one macro-op each): a prefetch is a load without an ALU uop
       isPureLoad = usesVecRegs or (category in ['DATAXFER', 'POP', 'PREFETCH']) or (addrLat and min(addrLat) <= loadLatency)
+      if AMD_NARROW_LOAD_RE.match(instrString):
+         isPureLoad = False
       nALU = (macroOps - 1) if isPureLoad else macroOps
    else:
       isPureStore = (category in ['DATAXFER', 'PUSH'])
