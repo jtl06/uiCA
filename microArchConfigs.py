@@ -19,7 +19,8 @@ class MicroArchConfig:
                 complexAddressLoadDelay=0, sharedThroughputKeys=(), gprReadPorts=0,
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
                 fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
-                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False):
+                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False,
+                memOpsPerGroup=0, aguGroupPort=None):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
       self.IQWidth = IQWidth # width of the instruction queue
@@ -234,6 +235,12 @@ class MicroArchConfig:
       # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers; the mask blends), unless the form merges under a mask
       # (instructions.py); if False, the instruction waits for the old value
       self.zeroLatencyDestNotRead = zeroLatencyDestNotRead
+      # AMD: if > 0, a dispatch group contains at most this many uops that can use a load port (loads and store addresses; a read-modify-write
+      # counts once); an instruction that would exceed it starts the next group, unless it is the first with such uops
+      self.memOpsPerGroup = memOpsPerGroup
+      # AMD: if not None, a uop that only has load ports gets, among its ports, the one with the fewest uops of the current dispatch group (uops of earlier
+      # groups do not count); ties: this port first, then the one that was not used for the longest time
+      self.aguGroupPort = aguGroupPort
       # write-back conflicts (wbConflictPorts): if set, a ready uop whose result cycle is taken is overtaken by younger uops of its port in at
       # most this many cycles; after that, the port waits for it (None: no limit, the uop starves while 3-cycle uops saturate the port)
       self.wbMaxOvertakes = wbMaxOvertakes
@@ -476,6 +483,8 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # advances by 2, each followed by a store to a fixed address: 8.50 (only a store that starts a new unit does not wait); 16-bit
    # stores in pairs that fill a unit: no wait (2.02).
    storeCommitRule = (32, 4, 5, 4),
+   memOpsPerGroup = 3,
+   aguGroupPort = 'i',
    # perf, Ryzen 7 7735U: 8 nops + dec/jnz (9 macro-ops): 2 cycles per iteration (dispatch width alone: 1.5); 10 nops: 2; 12: 2.17; 14: 2.5.
    # An entry does not span a 64-byte boundary, and a 64-bit immediate uses two slots (4 x 'mov r64, imm64' + dec/jnz: 2 cycles; 7 (70 bytes): 3)
    opCacheEntryOps = 8,

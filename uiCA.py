@@ -283,6 +283,7 @@ class Renamer:
 
       renamerUops = []
       nEntries = 0 # entries of the IDQ that are issued in this cycle
+      nMemOps = 0 # MicroArchConfig.memOpsPerGroup
       while self.IDQ:
          lamUop = self.IDQ[0]
 
@@ -306,6 +307,11 @@ class Renamer:
             break
          if self.uArchConfig.unlaminatedStartEntries and (len(fusedUops) > 1) and (nEntries >= self.uArchConfig.unlaminatedStartEntries):
             break # MicroArchConfig.unlaminatedStartEntries
+         if self.uArchConfig.memOpsPerGroup:
+            n = sum(any((p in self.uArchConfig.loadPorts) for p in (uop.prop.possiblePorts or ())) for uop in lamUop.getUnfusedUops())
+            if n and nMemOps and (nMemOps + n > self.uArchConfig.memOpsPerGroup):
+               break
+            nMemOps += n
          nEntries += 1
          renamerUops.extend(fusedUops)
          self.IDQ.popleft()
@@ -1579,6 +1585,7 @@ class Scheduler:
    def addNewUops(self, clock, newUops):
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
+      groupPortUsage = {} # MicroArchConfig.aguGroupPort: uops of this group per port
       nTakenBranches = 0
       for issueSlot, fusedUop in enumerate(newUops):
          for uop in fusedUop.getUnfusedUops():
@@ -1594,7 +1601,10 @@ class Scheduler:
                port = random.choice(uop.prop.possiblePorts)
             elif self.uArchConfig.isAMD or (self.uArchConfig.portAssignment == 'leastLoaded'):
                # least-loaded applicable port; ties are broken in favor of the port that was not used for the longest time
-               port = min(uop.prop.possiblePorts, key=lambda p: (self.portUsage[p], self.portLastAssigned[p]))
+               if self.uArchConfig.aguGroupPort and all((p in self.uArchConfig.loadPorts) for p in uop.prop.possiblePorts):
+                  port = min(uop.prop.possiblePorts, key=lambda p: (groupPortUsage.get(p, 0), p != self.uArchConfig.aguGroupPort, self.portLastAssigned[p]))
+               else:
+                  port = min(uop.prop.possiblePorts, key=lambda p: (self.portUsage[p], self.portLastAssigned[p]))
                self.nPortsAssigned += 1
                self.portLastAssigned[port] = self.nPortsAssigned
             elif (self.uArchConfig.portAssignment == 'ICL') or ((self.uArchConfig.portAssignment is None) and len(allPorts[self.uArchConfig.name]) == 10):
@@ -1663,6 +1673,7 @@ class Scheduler:
                      port = maxPort
 
             uop.actualPort = port
+            groupPortUsage[port] = groupPortUsage.get(port, 0) + 1
             self.portUsage[port] += 1
             self.uops.add(uop)
             q = self.queueOfPort.get(port)
