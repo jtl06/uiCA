@@ -130,8 +130,10 @@ INSTR_CORRECTIONS = {
    # perf, Xeon Gold 6314U (Rocket Lake data): (V)AESKEYGENASSIST 14 (12), CMPXCHG8B 13 (11); chains through the destination: SHA256RNDS2
    # 4 (6), SHA256MSG1 7 (5; with a memory operand 8)
    'ICX': {
-      'AESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 14}, 'AESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 14},
-      'VAESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 14}, 'VAESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 14},
+      # (their front end takes the rest, see MicroArchConfig.microcodeExtraCycles)
+      'AESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 12.0}, 'AESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 12.0},
+      'VAESKEYGENASSIST (XMM, XMM, I8)': {'TP_MS': 12.0}, 'VAESKEYGENASSIST (XMM, M128, I8)': {'TP_MS': 12.0},
+      'SHA1MSG2 (XMM, XMM)': {'TP_MS': 4.0}, 'SHA1MSG2 (XMM, M128)': {'TP_MS': 5.0},
       'CMPXCHG8B (M64)': {'TP_MS': 13},
       # perf, Xeon Gold 6314U (round 11, probes ones11: 8 dependent vpaddd after the compare): VEX compare-equal with the same register
       # for all operands (all ones) does not depend on the register (3.2 cycles per iteration; dependent reference 9.0), as the legacy
@@ -158,7 +160,7 @@ INSTR_CORRECTIONS = {
       'VMOVUPS (ZMM, M512)': {'TP_MS': 0.89}, 'VMOVDQU8 (ZMM, M512)': {'TP_MS': 0.89}, 'VMOVDQA64 (ZMM, M512)': {'TP_MS': 0.89},
       'VPANDD (ZMM, ZMM, M512)': {'TP_MS': 0.89},
       'SHA256RNDS2 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 4}, 'TP_MS': 3.0}, 'SHA256RNDS2 (XMM, M128)': {'lat': {('REG0', 'REG0'): 4}},
-      'SHA256MSG1 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 7}, 'TP_MS': 5.0}, 'SHA256MSG1 (XMM, M128)': {'lat': {('REG0', 'REG0'): 8}},
+      'SHA256MSG1 (XMM, XMM)': {'lat': {('REG0', 'REG0'): 7}, 'TP_MS': 5.0}, 'SHA256MSG1 (XMM, M128)': {'lat': {('REG0', 'REG0'): 8}, 'TP_MS': 6.0},
       # perf, Xeon Gold 6314U (round 17), cycles per gather: 256-bit and narrower ones take one cycle more than their loads (2 elements 2.0, 4 elements
       # 3.0, 8 elements 5.0), 512-bit ones 7.1 (8 elements) and 14.2 (16)
       'VPGATHERDD (XMM, VSIB_XMM, XMM)': {'TP_MS': 3.0}, 'VPGATHERDD (XMM, K, VSIB_XMM)': {'TP_MS': 3.0}, 'VGATHERDPS (XMM, VSIB_XMM, XMM)': {'TP_MS': 3.0}, 'VGATHERDPS (XMM, K, VSIB_XMM)': {'TP_MS': 3.0},
