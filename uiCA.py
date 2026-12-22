@@ -360,7 +360,9 @@ def isFastAdd(instrStr):
    return FAST_ADD_RE.match(instrStr) is not None
 
 def getFoldedInputDelay(prop: UopProperties, uArchConfig: MicroArchConfig):
-   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop:
+   if prop.isStoreDataUop:
+      return uArchConfig.foldedStoreDataDelay
+   if prop.isLoadUop or prop.isStoreAddressUop:
       return 0 # an address is never late
    instrStr = prop.instr.instrStr
    if FOLDED_SHIFT_RE.match(instrStr) or (uArchConfig.foldedDelayInstrs and instrStr[instrStr.startswith('V'):].startswith(uArchConfig.foldedDelayInstrs)):
