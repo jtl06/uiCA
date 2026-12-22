@@ -28,7 +28,8 @@ from x64_lib import *
 
 class UopProperties:
    __slots__ = ('instr', 'possiblePorts', 'inputOperands', 'outputOperands', 'latencies', 'divCycles', 'isLoadUop', 'forwardDelay', 'forwardFailDelay', 'failCommit', 'wideForwardDelay',
-                'isStoreAddressUop', 'memAddr', 'isStoreDataUop', 'isFirstUopOfInstr', 'isLastUopOfInstr', 'isRegMergeUop', 'renameKeys')
+                'isStoreAddressUop', 'memAddr', 'isStoreDataUop', 'isFirstUopOfInstr', 'isLastUopOfInstr', 'isRegMergeUop', 'renameKeys',
+                'isUnqueued', 'isTransferUop')
 
    def __init__(self, instr, possiblePorts, inputOperands, outputOperands, latencies, divCycles=0, isLoadUop=False, isStoreAddressUop=False, memAddr=None,
                 isStoreDataUop=False, isFirstUopOfInstr=False, isLastUopOfInstr=False, isRegMergeUop=False):
@@ -50,6 +51,8 @@ class UopProperties:
       self.isLastUopOfInstr = isLastUopOfInstr
       self.isRegMergeUop = isRegMergeUop
       self.renameKeys = None # set by the renamer
+      self.isUnqueued = False # see MicroArchConfig.queueBinding
+      self.isTransferUop = False # see MicroArchConfig.gprToVecNoFpEntry
 
    def __str__(self):
       return 'UopProperties(ports: {}, in: {}, out: {}, lat: {})'.format(self.possiblePorts, self.inputOperands, self.outputOperands, self.latencies)
@@ -465,6 +468,7 @@ class DelayedOperand:
 
 
 RenameDictEntry = namedtuple('RenameDictEntry', ['renamedOp', 'renamedByElim32BitMove'])
+GPR_TO_VEC_RE = re.compile(r'^V?(MOVD|MOVQ|PINSR[BWDQ]|CVTSI2S[SD])[ _]') # see MicroArchConfig.queueBinding
 ROTATE_CARRY_RMW_RE = re.compile(r'^(RCL|RCR)[ _]') # see MicroArchConfig.rotateCarryRMWForwardDelay
 FOLDED_SHIFT_RE = re.compile(r'^(SHL|SHR|SAR|SAL|ROL|ROR|SHLX|SHRX|SARX|RORX)[ _]')
 
@@ -650,7 +654,8 @@ class Renamer:
          self.issueSlots.extend(range(len(renamerUops) + nExtraSlots, len(renamerUops) + nExtraSlots + len(fusedUops)))
          nExtraSlots += extraSlots
          renamerUops.extend(fusedUops)
-      if (freeLoadQueueEntries is not None) and (freeLoadQueueEntries < sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())):
+      nLoads = sum(uop.prop.isLoadUop for fusedUop in renamerUops for uop in fusedUop.getUnfusedUops())
+      if (freeLoadQueueEntries is not None) and nLoads and (freeLoadQueueEntries < nLoads):
          self.renamerActiveCycle -= 1
          return [] # MicroArchConfig.loadQueueSize
       if microcoded and hasMicrocode:
@@ -2089,6 +2094,11 @@ class Scheduler:
       self.wbLatClasses = uArchConfig.wbLatClasses
       self.wbWaits = {} # MicroArchConfig.wbMaxOvertakes: ready uop -> number of cycles in which its result cycle was taken
       self.wbGprOnly = uArchConfig.wbGprOnly # MicroArchConfig.wbGprOnly: only uops with a general-purpose register result conflict
+      # MicroArchConfig.queueBinding
+      self.binding = bool(uArchConfig.queueBinding)
+      self.waitingItems = [] # those that still wait for a queue
+      self.queueOfUop = {} # uops that have an entry in a queue
+      self.queueHistory = deque(maxlen=(uArchConfig.queueBinding[0] if self.binding else 1)) # queueCount at the end of the last cycles
       self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
       self.storeBudget = 0 # MicroArchConfig.vecStoreBudget: the account
       self.useStoreBudget = False # set in runSimulation if the loop has a store
@@ -2104,6 +2114,9 @@ class Scheduler:
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
          return True
+      if self.binding:
+         _, maxWaiting, size = self.uArchConfig.queueBinding
+         return (len(self.waitingItems) > maxWaiting) or (sum(max(0, size - n) for n in self.queueCount[:3]) < self.uArchConfig.issueWidth)
       for c, (_, size) in zip(self.queueCount, self.uArchConfig.schedulerQueues):
          if c + self.uArchConfig.issueWidth > size:
             return True
@@ -2163,6 +2176,12 @@ class Scheduler:
       self.checkDependingUopsExecuted(uop)
 
    def addFPUop(self, slot, uop):
+      if uop.prop.isTransferUop:
+         # MicroArchConfig.gprToVecNoFpEntry
+         uop.actualPort = uop.prop.possiblePorts[0]
+         self.portUsage[uop.actualPort] += 1
+         self.checkDependingUopsExecuted(uop)
+         return
       s = slot % 2
       if not self.getFPPorts(s, uop):
          s = 1 - s
@@ -2301,6 +2320,9 @@ class Scheduler:
             queue = self.readyIntDivUops
          if self.blockedResources.get('port' + port):
             continue
+         if self.binding and (port == 'q') and any(((u.actualPort == 'd') and not (u.prop.isUnqueued or ({'b', 'c'} & set(u.prop.possiblePorts))))
+                                                   for u in uopsDispatched):
+            continue # MicroArchConfig.queueBinding
          if not queue:
             continue
          if accessBudget and (self.accessAccount <= 0) and (self.getAccessWeight(queue[0][1].prop) is not None):
@@ -2374,9 +2396,11 @@ class Scheduler:
          uop.dispatched = clock
          self.uops.remove(uop)
          q = self.queueOfPort.get(port)
-         if q is not None:
+         if (q is not None) and (not self.binding):
             self.queueCount[q] -= 1
-         if port in self.fpSchedulerOfPort:
+         if uop.prop.isTransferUop:
+            pass
+         elif port in self.fpSchedulerOfPort:
             self.nFPSchedulerUops[self.fpSchedulerOfPort[port]] -= 1
             self.fpPortUops[port] -= 1
          elif self.uArchConfig.fpSchedulerSize and (port in self.uArchConfig.fpSchedulerPorts):
@@ -2407,7 +2431,11 @@ class Scheduler:
 
       for uop in self.uopsDispatchedInPrevCycle:
          self.portUsage[uop.actualPort] -= 1
+         if uop in self.queueOfUop:
+            self.queueCount[self.queueOfUop.pop(uop)] -= 1
       self.uopsDispatchedInPrevCycle = uopsDispatched
+      if self.binding:
+         self.queueHistory.append(list(self.queueCount))
 
 
    def finishBlockedLoad(self, clock, uop):
@@ -2538,7 +2566,153 @@ class Scheduler:
          return None if uop.eliminated else uop.prop.possiblePorts
       return uop.prop.possiblePorts or uop.prop.instr.eliminatedPorts
 
+   # MicroArchConfig.queueBinding: the (fused) uops of the new group and those that wait, in program order, that get their queues and ports in this cycle
+   def bindToQueues(self, clock, newUops, issueSlots):
+      size = self.uArchConfig.queueBinding[2]
+      old = self.queueHistory[0] if (len(self.queueHistory) == self.queueHistory.maxlen) else [0] * len(self.queueCount)
+      newItems = []
+      for issueSlot, fusedUop in zip(issueSlots, newUops):
+         item = self.getQueueItem(fusedUop, issueSlot)
+         prev = newItems[-1] if newItems else None
+         if item.isStore and (prev is not None) and prev.queues and (prev.fusedUop.getUnfusedUops()[0].instrI is fusedUop.getUnfusedUops()[0].instrI):
+            item.follows = prev # a read-modify-write
+            item.isStore = False
+            item.queues = set()
+            prev.queues = (prev.queues & {0, 1, 2}) or prev.queues
+         newItems.append(item)
+
+      # items without a class: the queues of their addresses
+      memItems = [item for item in newItems if item.usesLoadPort and (item.follows is None)]
+      candidates = sorted(sorted(range(3), key=lambda q: (old[q], q))[:max(1, len(memItems))])
+      for k, item in enumerate(memItems):
+         if not item.queues:
+            item.queue = candidates[k % len(candidates)]
+
+      items = self.waitingItems + newItems
+      withClass = [item for item in items if item.queues]
+      for n in range(len(withClass), -1, -1):
+         queues = self.assignQueues(withClass[:n], old, size)
+         if queues is not None:
+            break
+      for item, queue in zip(withClass, queues):
+         item.queue = queue
+      waiting = set(withClass[n:])
+      self.waitingItems = [item for item in items if (item in waiting) or (item.follows in waiting)]
+      return [item for item in items if not ((item in waiting) or (item.follows in waiting))]
+
+   def getQueueItem(self, fusedUop, issueSlot):
+      item = QueueItem()
+      item.fusedUop = fusedUop
+      item.issueSlot = issueSlot
+      item.uops = [u for u in fusedUop.getUnfusedUops() if u.prop.possiblePorts and (not u.eliminated) and (not u.prop.isUnqueued)]
+      item.aluUop = None
+      item.usesLoadPort = False
+      hasStoreData = False
+      for uop in item.uops:
+         ports = uop.prop.possiblePorts
+         item.usesLoadPort = item.usesLoadPort or any((p in self.uArchConfig.loadPorts) for p in ports) or uop.prop.isStoreAddressUop
+         if (not any((p in self.uArchConfig.loadPorts) for p in ports)) and any((p in 'abcdq') for p in ports):
+            item.aluUop = uop
+         if uop.prop.isStoreDataUop and any((p in 'st') for p in ports):
+            hasStoreData = True
+      item.follows = item.queue = None
+      item.isBranch = item.isALUBranch = item.isStore = False
+      item.queues = set()
+      if item.aluUop is not None:
+         ports = item.aluUop.prop.possiblePorts
+         item.queues = {self.queueOfPort[p] for p in ports if p in 'abcdq'}
+         item.isBranch = ('q' in ports) and ('d' not in ports)
+         item.isALUBranch = ('d' in ports) and (('q' in ports) or (('b' not in ports) and ('c' not in ports)))
+      elif hasStoreData:
+         item.isStore = True
+         item.queues = {0, 1, 2}
+      return item
+
+   def assignQueues(self, run, old, size):
+      # the queues of the items, or None if they do not all get one in this cycle
+      openQueues = [{q for q in item.queues if self.queueCount[q] < size} for item in run]
+      if not all(openQueues):
+         return None
+      if self.uArchConfig.gprToVecOnePerCycle and (sum(item.fusedUop.getUnfusedUops()[0].prop.instr.isGPRToVec for item in run) > 1):
+         return None
+      result = [None] * len(run)
+      used = []
+      free = []
+      for i, item in enumerate(run):
+         if len(item.queues) == 1:
+            result[i] = next(iter(item.queues))
+            used.append(result[i])
+         else:
+            free.append(i)
+      if any((used.count(q) > 2) for q in used):
+         return None
+      nPlaces = len(self.queueCount) - len(set(used))
+      if len(free) > nPlaces:
+         i = next((i for i in free if run[i].isBranch and (3 in openQueues[i])), None)
+         if i is not None:
+            result[i] = 3
+            free.remove(i)
+            for j in free:
+               if run[j].isBranch or run[j].isALUBranch:
+                  openQueues[j].discard(3)
+      for _ in range(2):
+         if len(free) > nPlaces:
+            i = next((i for i in free if run[i].isStore), None)
+            if i is not None:
+               result[i] = min(openQueues[i], key=lambda q: (old[q], q))
+               free.remove(i)
+      if len(free) > nPlaces:
+         return None
+      taken = set()
+      for i in sorted(free, key=lambda i: len(openQueues[i])):
+         candidates = openQueues[i] - set(used) - taken
+         if not candidates:
+            return None
+         taken.add(min(candidates, key=lambda q: (old[q], q)))
+
+      def deal(k, left):
+         # the lowest-numbered queue for each item with which the later ones can still be served
+         if k == len(free):
+            return []
+         for q in sorted(left & openQueues[free[k]]):
+            rest = deal(k + 1, left - {q})
+            if rest is not None:
+               return [q] + rest
+         return None
+
+      for i, q in zip(free, deal(0, taken)):
+         result[i] = q
+      return result
+
+   def addEntries(self, clock, item):
+      # MicroArchConfig.queueBinding: the entries of an item in its queue
+      if item.queues or (item.follows is not None):
+         queue = item.queue if (item.follows is None) else item.follows.queue
+         for uop in item.uops:
+            if any((p in self.uArchConfig.fpPorts) for p in uop.prop.possiblePorts):
+               continue
+            if uop.prop.isLoadUop or uop.prop.isStoreAddressUop:
+               ready = [op.getReadyCycle() for op in uop.renamedInputOperands]
+               if all(((r is not None) and (r <= clock + self.uArchConfig.issueDispatchDelay)) for r in ready):
+                  continue
+            self.queueOfUop[uop] = queue
+            self.queueCount[queue] += 1
+      elif item.queue is not None:
+         uop = next((u for u in item.uops if any((p in self.uArchConfig.loadPorts) for p in u.prop.possiblePorts)), None)
+         if uop is not None:
+            self.queueOfUop[uop] = item.queue
+            self.queueCount[item.queue] += 1
+
    def addNewUops(self, clock, newUops, issueSlots):
+      boundPorts = {} # MicroArchConfig.queueBinding: ALU part -> port
+      if self.binding:
+         items = self.bindToQueues(clock, newUops, issueSlots)
+         newUops = [item.fusedUop for item in items]
+         issueSlots = [item.issueSlot for item in items]
+         for item in items:
+            self.addEntries(clock, item)
+            if item.aluUop is not None:
+               boundPorts[item.aluUop] = next(p for p in 'abcdq' if (p in item.aluUop.prop.possiblePorts) and (self.queueOfPort[p] == item.queue))
       self.portUsageAtStartOfCycle[clock] = dict(self.portUsage)
       portCombinationsInCurCycle = {}
       groupPortUsage = {} # MicroArchConfig.aguGroupPort: uops of this group per port
@@ -2555,7 +2729,9 @@ class Scheduler:
                self.uops.add(uop)
                self.addFPUop(issueSlots[issueSlot], uop)
                continue
-            if len(uop.prop.possiblePorts) == 1:
+            if uop in boundPorts:
+               port = boundPorts[uop]
+            elif len(uop.prop.possiblePorts) == 1:
                port = uop.prop.possiblePorts[0]
                if self.uArchConfig.secondTakenBranchPort and getattr(uop.prop.instr, 'isTakenBranchUopInstr', False):
                   if (nTakenBranches % 2 == 1) and (self.portUsage[self.uArchConfig.secondTakenBranchPort] < self.portUsage[port]):
@@ -2645,7 +2821,7 @@ class Scheduler:
             self.uops.add(uop)
             self.nLoadQueueEntries += uop.prop.isLoadUop
             q = self.queueOfPort.get(port)
-            if q is not None:
+            if (q is not None) and (not self.binding):
                self.queueCount[q] += 1
 
             if self.uArchConfig.fpSchedulerSize and (port in self.uArchConfig.fpSchedulerPorts):
@@ -3004,8 +3180,32 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
          uopProp = UopProperties(instr, None, [], [], {})
          instr.UopPropertiesList.append(uopProp)
 
+      if uArchConfig.queueBinding:
+         setQueueProperties(instr, uArchConfig)
+
       instr.UopPropertiesList[0].isFirstUopOfInstr = True
       instr.UopPropertiesList[-1].isLastUopOfInstr = True
+
+
+def setQueueProperties(instr, uArchConfig):
+   # MicroArchConfig.queueBinding: the uops that have no place in a queue (they only stand for lost cycles or result slots), and those that move a value
+   # to the vector registers
+   props = [prop for prop in instr.UopPropertiesList if prop.possiblePorts]
+   nALUUops = sum((set(prop.possiblePorts) <= set('abcd')) for prop in props)
+   hasFPUop = any((p in uArchConfig.fpPorts) for prop in props for p in prop.possiblePorts)
+   readsGPR = any((getCanonicalReg(op.reg) in GPRegs) for op in instr.inputRegOperands)
+   writesGPR = any((getCanonicalReg(op.reg) in GPRegs) for op in instr.outputRegOperands)
+   if (nALUUops > instr.retireSlots) or (instr.extraUops in ('mul', 'move')) or (hasFPUop and (not readsGPR)):
+      for prop in props:
+         prop.isUnqueued = (list(prop.possiblePorts) != ['b']) and (not any((p in uArchConfig.loadPorts) for p in prop.possiblePorts))
+   instr.isGPRToVec = (GPR_TO_VEC_RE.match(instr.instrStr) is not None) and readsGPR and (not writesGPR) and (not instr.memAddrOperands)
+   for prop in props:
+      prop.isTransferUop = uArchConfig.gprToVecNoFpEntry and instr.isGPRToVec and (list(prop.possiblePorts) == ['m'])
+
+
+class QueueItem:
+   # MicroArchConfig.queueBinding: a fused uop on its way to the queues
+   __slots__ = ('fusedUop', 'issueSlot', 'uops', 'aluUop', 'queues', 'isBranch', 'isALUBranch', 'isStore', 'follows', 'queue', 'usesLoadPort')
 
 
 class InstrInstance:

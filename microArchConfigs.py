@@ -275,6 +275,15 @@ class MicroArchConfig:
       #   for the same store share a cycle.
       # It replaces storeForwardFailDelay and storeForwardFailInterval and needs canonicalAddresses.
       self.storeWriteBuffer = None
+      # AMD: (lag, waiting, size): the integer uops are bound to the four queues of schedulerQueues (its sizes are not used) when they are issued, instead of
+      # to the least-loaded port. Per cycle, each queue takes one fused uop with an ALU uop or a store, those with the fewest entries 'lag' cycles ago
+      # first, and one branch and two stores more; uops that do not get a queue wait, in order, for the next cycle. Nothing is issued if more than
+      # 'waiting' of them wait or if the queues (of 'size' entries) are full. See bindToQueues in uiCA.py. Uops that only stand for lost cycles or result
+      # slots of an instruction are not bound (see setQueueProperties). Port q dispatches nothing in a cycle in which port d dispatches a branch.
+      self.queueBinding = None
+      # with queueBinding: one uop per cycle that moves a value from a general-purpose to a vector register is bound; its FP uop has no entry in fpSchedulers
+      self.gprToVecOnePerCycle = False
+      self.gprToVecNoFpEntry = False
       # AMD, with vecRegFileSize: if True, the vector registers are counted with a map of names: a uop that writes a register takes a new physical one, an
       # eliminated move gives the one of its source another name, zero idioms need none, and an instruction with several FP uops takes one for each value
       # between them until it retires. A physical register is free vecRegFreeDelay cycles after the uop that overwrote its last name has retired. At the
@@ -731,7 +740,8 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
    # most two branches execute per cycle (K x not-taken 'test; jne' + 'dec; jne': (K + 1) / 2). Of the 193 loop benchmarks of rounds 9
    # and 10, 123 -> 131 within 10 % (MAPE 12.1 -> 9.5 %).
    branchPorts = 'aq',
-   fusedALUBranchPorts = 'a',
+   # (Round 17: with the binding to the queues, port d, too, and one of d and q per cycle.)
+   fusedALUBranchPorts = 'adq',
    # SOG 19h, 2.8.5: CMP/TEST with a memory operand and the reg/mem forms of the fusible instructions fuse with a following Jcc;
    # retired macro-ops (perf, Ryzen 7 7735U, real-loop diagnosis): 29 development loops with 'cmp'/'test' with a memory operand + Jcc
    # retire one macro-op fewer per iteration than the model had
@@ -1099,6 +1109,11 @@ MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
+# perf, Ryzen 7 7735U (round 17): the four integer queues. Measured: one ALU uop per queue and cycle, the choice by the entries of some cycles before, no
+# choice at the dispatch; the three numbers were chosen with probes (24 entries: also SOG 19h, 2.10.1)
+MicroArchConfigs['ZEN3'].queueBinding = (3, 3, 24)
+MicroArchConfigs['ZEN3'].gprToVecOnePerCycle = True
+MicroArchConfigs['ZEN3'].gprToVecNoFpEntry = True
 # perf, Ryzen 7 7735U (round 17): moves and zero idioms take no vector register, instructions with several FP uops take more than one. The map is measured,
 # the two numbers (before: 144 and 10, without the 16 registers that are always in use) are a fit.
 MicroArchConfigs['ZEN3'].vecRegMap = True
