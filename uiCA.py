@@ -226,7 +226,7 @@ class StackSyncUop(Uop):
 
 class StoreBufferEntry:
    __slots__ = ('abstractAddress', 'uops', 'addressReadyCycle', 'dataReadyCycle', 'width', 'renamable', 'seq', 'offset', 'replaced',
-                 'written', 'nWaitingLoads', 'foldedData', 'terms', 'entered', 'left', 'run')
+                 'written', 'nWaitingLoads', 'foldedData', 'entered', 'left', 'run')
 
    def __init__(self, abstractAddress):
       self.abstractAddress = abstractAddress # (base, index, scale, disp)
@@ -243,7 +243,6 @@ class StoreBufferEntry:
       self.nWaitingLoads = 0
       self.foldedData = False # MicroArchConfig.memRenamingFoldedOnlyMov: the renamer computed the value
       # MicroArchConfig.storeWriteBuffer (see WriteBuffer)
-      self.terms = None # canonical address: terms
       self.entered = None # cycle in which the store enters the write buffer
       self.left = None # cycle in which it leaves
       self.run = None
@@ -254,7 +253,7 @@ class WriteBufferRun:
    def __init__(self, idx, terms, start):
       self.idx = idx
       self.terms = terms
-      self.low = self.high = None # first byte, and the one after the last (offsets of the canonical address)
+      self.low = self.high = None # first byte, and the one after the last (known offsets of the address)
       self.bytes = set()
       self.start = start # cycle in which its first store leaves
       self.written = False # no store can join it any more
@@ -275,12 +274,20 @@ class WriteBuffer:
       self.leaving = deque(maxlen=self.nEntries) # cycles in which the last stores leave
       self.runs = []
 
+   @staticmethod
+   def getAddress(store):
+      # (address without the known offsets, or None; sum of the offsets), from the operand-by-operand comparison
+      if store.abstractAddress is None:
+         return None, 0
+      base, index, scale, disp = store.abstractAddress
+      return ((base.base if (base is not None) else None, index.base if (index is not None) else None, scale or None),
+              (disp or 0) + (base.offset if (base is not None) else 0) + (index.offset * (scale or 1) if (index is not None) else 0))
+
    def distanceInBlock(self, run, store):
       # the store's offset (as those of the run), or None if the run and the store together do not fit in one block
-      if (store.terms is None) or (run.terms != store.terms) or (not store.width):
+      terms, offset = self.getAddress(store)
+      if (terms is None) or (run.terms != terms) or (not store.width):
          return None
-      M64 = CanonicalAddresses.M64
-      offset = run.low + (store.offset - run.low + M64 // 2) % M64 - M64 // 2
       return offset if (max(run.high, offset + store.width // 8) - min(run.low, offset) <= self.block) else None
 
    def enter(self, store, clock):
@@ -300,11 +307,10 @@ class WriteBuffer:
       store.entered = entered
       self.mayEnterWithLast = isFirst and (not waits) and (not isWide)
 
-      recentRuns = self.runs[-16:] # (older ones have no effect any more)
-      if isFirst:
-         for run in recentRuns:
-            if (not run.written) and (entered >= run.start + 2) and run.isPartial(self.unit):
-               run.written = True
+      if isFirst and self.runs:
+         run = self.runs[-1]
+         if (entered >= run.start + 2) and run.isPartial(self.unit):
+            run.written = True
 
       last = self.last
       run = offset = None
@@ -319,16 +325,15 @@ class WriteBuffer:
          store.left = entered if (last is None) else max(entered, last.left + 1)
          self.leftAlone = True
       if run is None:
-         run = WriteBufferRun(len(self.runs), store.terms, store.left)
-         if not isWide:
-            for oldRun in reversed(recentRuns):
-               if oldRun.written and (entered < oldRun.start + self.linger):
-                  offset = self.distanceInBlock(oldRun, store)
-                  if offset is not None:
-                     run.low, run.high, run.bytes = oldRun.low, oldRun.high, set(oldRun.bytes)
-                     break
+         run = WriteBufferRun(len(self.runs), self.getAddress(store)[0], store.left)
+         if (not isWide) and self.runs:
+            oldRun = self.runs[-1]
+            if oldRun.written and (entered < oldRun.start + self.linger):
+               offset = self.distanceInBlock(oldRun, store)
+               if offset is not None:
+                  run.low, run.high, run.bytes = oldRun.low, oldRun.high, set(oldRun.bytes)
          if offset is None:
-            offset = store.offset or 0
+            offset = self.getAddress(store)[1]
          self.runs.append(run)
       end = offset + (store.width or 0) // 8
       run.low = offset if (run.low is None) else min(run.low, offset)
@@ -739,7 +744,7 @@ class Renamer:
                      if self.canonicalAddr and key is not None:
                         address = self.canonicalAddr.getAddress(uop.prop.memAddr, uop.prop.instr, True)
                         stores = self.canonicalStores.setdefault(address[0], {})
-                        sbe.terms, sbe.offset = address
+                        sbe.offset = address[1]
                         sbe.replaced = stores.get(address[1])
                         while (sbe.replaced is not None) and ((sbe.replaced.width or 0) <= (sbe.width or 0)):
                            sbe.replaced = sbe.replaced.replaced # (this store wrote all bytes of that one)
