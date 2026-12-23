@@ -1044,7 +1044,7 @@ class Renamer:
                store = store.replaced
             while (store is not None) and ((best is None) or (store.seq > best.seq)):
                d = distance(store)
-               if store.width and (d < nBytes) and (d + store.width // 8 > first):
+               if (d < nBytes) and (d + (store.width or 0) // 8 > first): # (one of unknown width has a byte if it begins behind the first one)
                   if not (hiddenStores and (store is not latest) and isInCache(store)):
                      best = store
                   break
@@ -1086,20 +1086,23 @@ class Renamer:
       if not stores:
          return
       byteStores = [None] * nBytes
+      inside = [] # stores without a width in their names (MOVS, STOS) that begin inside the load: they have a byte of it, it is not known how many
       for d in range(-63, nBytes):
          store = stores.get((offset + d) % CanonicalAddresses.M64)
+         if (store is not None) and (d > 0) and (not store.width):
+            inside.append(store)
          while store is not None: # (then the wider ones before it that begin at the same byte)
             for b in range(max(d, 0), min(d + (store.width or 0) // 8, nBytes)):
                if (byteStores[b] is None) or (byteStores[b].seq < store.seq):
                   byteStores[b] = store
             store = store.replaced
-      youngest = max((s for s in byteStores if s is not None), key=lambda s: s.seq, default=None)
+      youngest = max(inside + [s for s in byteStores if s is not None], key=lambda s: s.seq, default=None)
       if (youngest is not None) and (uop.blockingStore is not None):
          uop.byteStores = byteStores
       if (youngest is None) or ((sbe is not None) and (sbe.seq > youngest.seq)): # (the latter: isAppend, or a store of unknown width)
          return
       d = (youngest.offset - offset + CanonicalAddresses.M64 // 2) % CanonicalAddresses.M64 - CanonicalAddresses.M64 // 2
-      if (d <= 0) and (d + youngest.width // 8 >= nBytes):
+      if (d <= 0) and (d + (youngest.width or 0) // 8 >= nBytes):
          if youngest is not sbe: # it is behind a younger, narrower store to the same address
             uop.storeBufferEntry = youngest
             uop.forwardFails = False
