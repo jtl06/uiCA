@@ -1024,8 +1024,8 @@ class Renamer:
       instr = uop.prop.instr
       terms, offset = self.canonicalAddr.getAddress(uop.prop.memAddr, instr, False)
       stores = self.canonicalStores.get(terms)
-      nBytes = (accessWidth(instr) or 0) // 8
-      if (not stores) or (not nBytes):
+      nBytes = max((accessWidth(instr) or 0) // 8, 1) # (LODS, CMPS: at least the first one)
+      if not stores:
          return
       M64 = CanonicalAddresses.M64
       def distance(store): # of the store's first byte from the load's
@@ -1075,8 +1075,8 @@ class Renamer:
    def findStoresOfBytes(self, uop, sbe, isAppend):
       # MicroArchConfig.storeWriteBuffer: sets uop.blockingStore and uop.byteStores if the youngest store that wrote a byte of the load does not have all of
       # them. If it has all, and a younger store to the same address hides it, the load reads from it (measured). sbe: the store that the load would read from (isAppend: at an unknown distance, so it is not in byteStores)
-      nBytes = (accessWidth(uop.prop.instr) or 0) // 8
-      if (not nBytes) or (not uop.prop.outputOperands): # (a prefetch does not wait for a value)
+      nBytes = max((accessWidth(uop.prop.instr) or 0) // 8, 1) # (LODS, CMPS: at least the first one)
+      if not uop.prop.outputOperands: # (a prefetch does not wait for a value)
          return
       if isAppend and uop.forwardFails:
          uop.blockingStore = sbe
