@@ -2267,6 +2267,8 @@ class Scheduler:
    def mayDispatch(self, uop):
       if self.useStoreBudget and (self.storeBudget <= 0) and self.getStoreBudgetCost(uop.prop)[1]:
          return False
+      if not self.uArchConfig.vecMemBudget:
+         return True
       account = self.getBudgetCosts(uop.prop)[2]
       return (account is None) or (self.budgets[account] > 0)
 
@@ -2343,7 +2345,7 @@ class Scheduler:
             taken = self.wbTaken[port]
             uop = None
             for e in sorted(queue):
-               if vecMemBudget and not self.mayDispatch(e[1]):
+               if (vecMemBudget or self.useStoreBudget) and not self.mayDispatch(e[1]):
                   continue
                if fmaUnitBudget and (self.fmaBudget < fmaUnitBudget[2]) and self.usesFMAUnit(e[1].prop):
                   continue
@@ -2378,7 +2380,7 @@ class Scheduler:
             if uop is None:
                continue
             self.wbWaits.pop(uop, None)
-         elif vecMemBudget and not self.mayDispatch(queue[0][1]):
+         elif (vecMemBudget or self.useStoreBudget) and not self.mayDispatch(queue[0][1]):
             # the oldest ready uop that does not wait for the account
             e = min((e for e in queue if self.mayDispatch(e[1])), default=None)
             if e is None:
@@ -3189,7 +3191,7 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
          uopProp = UopProperties(instr, None, [], [], {})
          instr.UopPropertiesList.append(uopProp)
 
-      if uArchConfig.queueBinding:
+      if uArchConfig.queueBinding or uArchConfig.gprToVecNoFpEntry:
          setQueueProperties(instr, uArchConfig)
 
       instr.UopPropertiesList[0].isFirstUopOfInstr = True
