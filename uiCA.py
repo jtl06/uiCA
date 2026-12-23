@@ -2940,8 +2940,10 @@ class Scheduler:
             opReadyCycle = r
       if vecCosts:
          opReadyCycle = max(opReadyCycle + vecCost, memReadyCycle + vecCosts[0])
-      if fastAddInput or clusterDelay: # (not both)
-         opReadyCycle += max(self.uArchConfig.fastAddBypassDelay if fastAddInput else 0, clusterDelay)
+      if fastAddInput and clusterDelay: # (not both)
+         opReadyCycle += max(self.uArchConfig.fastAddBypassDelay, clusterDelay)
+      elif fastAddInput or clusterDelay: # (fastAddBypassDelay may be negative)
+         opReadyCycle += clusterDelay or self.uArchConfig.fastAddBypassDelay
 
       readyCycle = opReadyCycle
       if opReadyCycle < uop.fusedUop.issued + self.uArchConfig.issueDispatchDelay:
