@@ -306,7 +306,7 @@ def splitLoadPatterns(instructions, regBefore, regEnd):
       for memOp in instr.inputMemOperands:
          m = memOp.memAddr
          size = (memWidth(instr.instrStr) or 0) // 8
-         if size < 2 or instr.instrStr.startswith(('PUSH', 'POP', 'LEA', 'PREFETCH', 'NOP')):
+         if size < 2 or (instr.instrStr.startswith(('PUSH', 'POP', 'LEA', 'PREFETCH', 'NOP')) and not instr.instrStr.startswith('POPCNT')):
             continue
          regs = []
          if m.get('base'): regs.append((getCanonicalReg(m['base']), 1))
