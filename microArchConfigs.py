@@ -12,7 +12,7 @@ class MicroArchConfig:
                 renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, storeCommitRule=None, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, opCacheMaxFields=0, memRenamingWidths=None,
                 memRenamingExcluded=(), memRenamingFoldedCheck=False, storeForwardFailDelay=0,
                 loadValueNumbering=False, canonicalAddresses=False, canonicalMatchRenamed=True, memRenamingAddressForms='all',
-                memRenamingLatestStore=False, memRenamingMaxStores=None, memRenamingRulesForAll=False, microcodeOps=0, microcodeWidth=4, microcodeNextEntryOps=0, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
+                memRenamingLatestStore=False, memRenamingMaxStores=None, memRenamingRulesForAll=False, microcodeOps=0, microcodeWidth=4, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
                 vecRegFileSize=None, gprRegFileSize=None, vecRegFreeDelay=0, gprRegFreeDelay=0, storeForwardOverlap=False, vectorStoreForwardDelay=None,
                 storeForwardFailInterval=0, branchPorts=None, fusedALUBranchPorts=None, amdBranchFusionRules=False,
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
@@ -106,8 +106,6 @@ class MicroArchConfig:
       # op-cache entry, and no other instruction is delivered until the microcode sequencer has delivered its macro-ops, microcodeWidth per cycle
       self.microcodeOps = microcodeOps
       self.microcodeWidth = microcodeWidth
-      # AMD: if > 0, the first op-cache entry after a microcoded instruction holds at most this many macro-ops
-      self.microcodeNextEntryOps = microcodeNextEntryOps
       # renameImmediateFolding: additional latency for a shift or rotate (also SHLX, SHRX, SARX, RORX) that reads a register whose value was
       # computed by the renamer (e.g., the result of 'add rax, 1')
       self.foldedShiftDelay = foldedShiftDelay
@@ -282,7 +280,7 @@ class MicroArchConfig:
       # first, and one branch and two stores more; uops that do not get a queue wait, in order, for the next cycle. Nothing is issued if more than
       # 'waiting' of them wait or if the queues (of 'size' entries) are full. See bindToQueues in uiCA.py. Uops that only stand for lost cycles or result
       # slots of an instruction are not bound (see setQueueProperties). Port q dispatches nothing in a cycle in which port d dispatches a branch.
-      self.queueBinding = None
+      self.queueBinding = ()
       # with queueBinding: one uop per cycle that moves a value from a general-purpose to a vector register is bound; its FP uop has no entry in fpSchedulers
       self.gprToVecOnePerCycle = False
       self.gprToVecNoFpEntry = False
@@ -291,12 +289,11 @@ class MicroArchConfig:
       # between them until it retires. A physical register is free vecRegFreeDelay cycles after the uop that overwrote its last name has retired. At the
       # start 16 are in use. Only uops that take a register wait.
       self.vecRegMap = False
-      self.fpPorts = 'klmnop' if self.isAMD else ''
       # if > 0, a load that gets its value from a 256-bit store waits this many cycles more, and the first value of vectorStoreForwardDelay holds for all
       # vector registers
       self.wideStoreForwardDelay = 0
-      # number of cycles after its dispatch in which a store-data uop is finished (for the retirement)
-      self.storeDataFinish = 2
+      # number of cycles after its dispatch in which a store-data uop is finished, for the retirement (None: 2, as every other uop without a latency)
+      self.storeDataFinish = None
       # if True, an instruction that uses RSP after a PUSH, POP, CALL or RET needs no stack-synchronization uop
       self.noStackSyncUops = False
       # AMD: if True, the ALU slots that widening multiplies and moves from a vector to a general-purpose register lose (Instr.extraUops) coincide with those
@@ -358,7 +355,7 @@ class MicroArchConfig:
       # Delays between the vector units: a table of rows (the reading uop, see vecReaderRow in uiCA.py) and columns (what made the value: memory or
       # nothing in the loop, other, integer, multiply-add unit, AES, zero idiom; see vecValueClass). The largest entry over a uop's operands
       # (general-purpose registers excepted) and the old value of its destination register is added to its last operand
-      self.vecBypassCosts = ()
+      self.vecBypassCosts = None
       # with vecBypassCosts: instructions (first word, without a leading V) for which an operand that the loop never writes counts as a zero idiom
       self.zeroLiveInOperands = ()
       # 'movzx r32/r64, r8' with a source whose number has the low three bits 4 to 7 (SPL, BPL, SIL, DIL, R12B to R15B) is executed, not eliminated
@@ -381,9 +378,9 @@ class MicroArchConfig:
       self.memRenamingFoldedOnlyMov = False
       # other instructions with foldedShiftDelay: beginnings of the uops.info string without a leading V. They do not hold their port (foldedShiftPortCycles)
       self.foldedDelayInstrs = ()
-      # with renameImmediateFolding: the flags of an ADD, SUB, INC or DEC that the renamer computes are ready this many cycles after its input (None: they
+      # with renameImmediateFolding: the flags of an ADD, SUB, INC or DEC that the renamer computes are ready this many cycles after its input (0: they
       # are not modeled, a reader depends on the instruction that wrote flags before)
-      self.foldedFlagDelay = None
+      self.foldedFlagDelay = 0
       # with renameImmediateFolding: additional latency for the data of a store
       self.foldedStoreDataDelay = 0
       # with storeForwardFailCommit: a load of B bytes from a store of more than 8 bytes that has all of them fails to forward if they lie in more than
@@ -424,14 +421,14 @@ class MicroArchConfig:
       # In loops with a store, vector operations share a budget with loads and stores: (added per cycle, largest value, load uop, store-data uop, 128-bit
       # operation with a latency of 1, of 2 or 3, of 4 or more, largest debt (without effect), 256-bit operation with a latency of 2 or 3, of 4 or more).
       # Loads and stores take their weight but do not wait; an operation (getStoreBudgetCost in uiCA.py) is only dispatched while the account is above 0
-      self.vecStoreBudget = None
+      self.vecStoreBudget = ()
       # if > 0: at most this many unlaminated uops (entries of the instruction queue with several issue slots) are issued per cycle; the next one starts the
       # next issue group
       self.unlaminatedPerCycle = 0
-      # port behind which integer divides have a divider of their own (None: they use the divider behind dividerPort). A divide waits in a queue of its
+      # port behind which integer divides have a divider of their own ('': they use the divider behind dividerPort). A divide waits in a queue of its
       # own; when it goes, the port takes no other uop for intDividerPortCycles cycles (one cycle for an 8- or 16-bit divisor)
-      self.intDividerPort = None
-      self.intDividerPortCycles = 1
+      self.intDividerPort = ''
+      self.intDividerPortCycles = 0
       # with storeForwardFailCommit: a narrower store at the first byte of the load does not block it if the load reads 2 to 8 bytes for general-purpose
       # registers (without sign extension), or 16 bytes into XMM registers from a store of at least 4 bytes; the value is available
       # storeForwardDelay + this many cycles after the store's address and data, and the load only waits for older stores of the other bytes
@@ -444,15 +441,15 @@ class MicroArchConfig:
       # (a, m, w): loads, stores and the uops of the multiply-add unit share an account. Each cycle adds a (up to m); each dispatched load, store-data or
       # multiply-add uop (isFMAUnitUop in uiCA.py) takes w; only the last kind waits until the account holds w, and younger uops of its port may
       # overtake it
-      self.fmaUnitBudget = None
+      self.fmaUnitBudget = ()
       # (a, m): loads and stores take from an account to which each cycle adds a (up to m). A load or store-data uop is only dispatched while the account is
       # above 0 (otherwise its port stays idle, also for younger uops), and takes its weight, by the number of bytes (up to 4, 8, 16, 32, 64; see
       # getAccessWeight in uiCA.py): accessWeights[1] in code with a ZMM register, accessWeights[0] in other code
-      self.accessBudget = None
+      self.accessBudget = ()
       self.accessWeights = ()
       # with intDividerPort, instead of intDividerPortCycles: further cycles in which the port takes no other uop after a divide, by the size of the divisor
       # (up to 16 bits, 32, 64); the uop that occupies the divider is then the first uop of the instruction that can only use intDividerPort
-      self.intDividerPortCyclesBySize = None
+      self.intDividerPortCyclesBySize = ()
       # if True: ADC and SBB with a memory destination and a register source add the register to the loaded value first and the carry flag after that, in two
       # uops (the value to store, and the flags), so the carry goes from one of them to the next in one cycle
       self.adcMemLateCarry = False
@@ -1269,7 +1266,7 @@ MicroArchConfigs['ADL-P'].storeForwardAppend = True
 MicroArchConfigs['ADL-P'].dsbTakenBranchEndsCycle = True
 # LSD.UOPS counts all uops of loops with PUSH, POP or a write of AH or DH
 MicroArchConfigs['ADL-P'].lsdStackAndHigh8 = True
-MicroArchConfigs['ADL-P'].microcodeExtraCycles = (('AESKEYGENASSIST ', 8, 7), ('VAESKEYGENASSIST ', 8, 7))
+MicroArchConfigs['ADL-P'].microcodeExtraCycles = (('AESKEYGENASSIST', 8, 7), ('VAESKEYGENASSIST', 8, 7))
 # SHA256RNDS2 and SHA1RNDS4 share one resource
 MicroArchConfigs['ADL-P'].sharedThroughputKeys = (('SHA rounds', ('SHA256RNDS2 ', 'SHA1RNDS4 ')),)
 # MOVSS and MOVSD between two registers read the old value of their destination

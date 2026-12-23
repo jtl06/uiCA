@@ -469,6 +469,7 @@ class DelayedOperand:
 
 
 RenameDictEntry = namedtuple('RenameDictEntry', ['renamedOp', 'renamedByElim32BitMove'])
+FP_PORTS = 'klmnop' # AMD: the ports of the vector units (vecRegMap, queueBinding)
 GPR_TO_VEC_RE = re.compile(r'^V?(MOVD|MOVQ|PINSR[BWDQ]|CVTSI2S[SD])[ _]') # see MicroArchConfig.queueBinding
 ROTATE_CARRY_RMW_RE = re.compile(r'^(RCL|RCR)[ _]') # see MicroArchConfig.rotateCarryRMWForwardDelay
 FOLDED_SHIFT_RE = re.compile(r'^(SHL|SHR|SAR|SAL|ROL|ROR|SHLX|SHRX|SARX|RORX)[ _]')
@@ -880,7 +881,7 @@ class Renamer:
                         self.curInstrFoldedWidth[getCanonicalReg(op.reg)] = getRegSize(op.reg)
                         # the register has a new value (e.g., add r9, 1 changes the address of [rax+r9*4])
                         self.absValGen.setAbstractValueForCurInstr(getCanonicalReg(op.reg), uop.prop.instr)
-                        if self.uArchConfig.foldedFlagDelay is not None:
+                        if self.uArchConfig.foldedFlagDelay:
                            for flagOp in uop.prop.instr.outputFlagOperands:
                               self.curInstrRndRenameDict[flagOp.flags] = RenameDictEntry(DelayedOperand(flagOp, entry.renamedOp, self.uArchConfig.foldedFlagDelay), False)
                         continue
@@ -1125,7 +1126,6 @@ class FrontEnd:
       self.instructions = instructions
       self.opCacheRound = deque() # remaining instruction instances of the current round (see MicroArchConfig.opCacheEntryOps)
       self.opCacheRnd = 0
-      self.afterMicrocode = False # the next op-cache entry is the first after a microcoded instruction (see MicroArchConfig.microcodeNextEntryOps)
       self.microcodeBusyCycles = 0 # cycles in which the microcode sequencer still delivers an instruction (see MicroArchConfig.microcodeOps)
       self.preDecoder = PreDecoder(self.instructionQueue, self.uArchConfig)
       self.decoder = Decoder(self.instructionQueue, self.MS, self.uArchConfig)
@@ -1244,9 +1244,6 @@ class FrontEnd:
             nFields = 0
             entryWindow = None
             entryOps = self.uArchConfig.opCacheEntryOps
-            if self.afterMicrocode:
-               entryOps = self.uArchConfig.microcodeNextEntryOps
-               self.afterMicrocode = False
             while True:
                if not self.opCacheRound:
                   self.opCacheRound = deque(self.newRound())
@@ -1278,7 +1275,6 @@ class FrontEnd:
                if self.uArchConfig.microcodeOps and (len(instrI.uops) > self.uArchConfig.microcodeOps):
                   # a microcoded instruction ends the entry; the microcode sequencer delivers its macro-ops (microcodeWidth per cycle)
                   self.microcodeBusyCycles = -(-len(instrI.uops) // self.uArchConfig.microcodeWidth) - 1
-                  self.afterMicrocode = bool(self.uArchConfig.microcodeNextEntryOps)
                   break
                if (not self.opCacheRound) or (self.opCacheHits == 0):
                   break # the entry ends at the end of the loop and where the front end switches to the decoders
@@ -1796,7 +1792,7 @@ class ReorderBuffer:
          return 0
       instr = uop.prop.instr
       if instr.nInternalVecRegs is None:
-         n = sum(any((p in self.uArchConfig.fpPorts) for p in (prop.possiblePorts or ())) for prop in instr.UopPropertiesList
+         n = sum(any((p in FP_PORTS) for p in (prop.possiblePorts or ())) for prop in instr.UopPropertiesList
                  if not (prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop))
          instr.nInternalVecRegs = max(0, n - bool(instr.outputRegOperands or instr.outputFlagOperands))
       return instr.nInternalVecRegs
@@ -2465,7 +2461,7 @@ class Scheduler:
 
    def processPendingUops(self, clock):
       for uop in sorted(self.pendingUops, key=attrgetter('idx')): # program order (iterating over the set itself would make the result depend on memory addresses)
-         finishTime = uop.dispatched + (self.uArchConfig.storeDataFinish if uop.prop.isStoreDataUop else 2)
+         finishTime = uop.dispatched + ((self.uArchConfig.storeDataFinish if uop.prop.isStoreDataUop else None) or 2)
          if uop.prop.isFirstUopOfInstr and (uop.prop.instr.TP is not None):
             finishTime = max(finishTime, uop.dispatched + uop.prop.instr.TP)
 
@@ -2695,7 +2691,7 @@ class Scheduler:
       if item.queues or (item.follows is not None):
          queue = item.queue if (item.follows is None) else item.follows.queue
          for uop in item.uops:
-            if any((p in self.uArchConfig.fpPorts) for p in uop.prop.possiblePorts):
+            if any((p in FP_PORTS) for p in uop.prop.possiblePorts):
                continue
             if uop.prop.isLoadUop or uop.prop.isStoreAddressUop:
                ready = [op.getReadyCycle() for op in uop.renamedInputOperands]
@@ -3198,7 +3194,7 @@ def setQueueProperties(instr, uArchConfig):
    # to the vector registers
    props = [prop for prop in instr.UopPropertiesList if prop.possiblePorts]
    nALUUops = sum((set(prop.possiblePorts) <= set('abcd')) for prop in props)
-   hasFPUop = any((p in uArchConfig.fpPorts) for prop in props for p in prop.possiblePorts)
+   hasFPUop = any((p in FP_PORTS) for prop in props for p in prop.possiblePorts)
    readsGPR = any((getCanonicalReg(op.reg) in GPRegs) for op in instr.inputRegOperands)
    writesGPR = any((getCanonicalReg(op.reg) in GPRegs) for op in instr.outputRegOperands)
    if (nALUUops > instr.retireSlots) or (instr.extraUops in ('mul', 'move')) or (hasFPUop and (not readsGPR)):
