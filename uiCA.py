@@ -2424,7 +2424,8 @@ class Scheduler:
          uopsDispatched.append(uop)
          self.pendingUops.add(uop)
          if uop.prop.isLoadUop and self.uArchConfig.loadQueueSize:
-            heappush(self.loadQueueReleases, clock + self.uArchConfig.loadQueueHold + hasDelayedAddress(uop.prop.memAddr, self.uArchConfig))
+            heappush(self.loadQueueReleases, clock + self.uArchConfig.loadQueueHold +
+                     (self.uArchConfig.complexAddressLoadDelay if hasDelayedAddress(uop.prop.memAddr, self.uArchConfig) else 0))
 
          if self.isIntDivide(uop.prop):
             self.blockedResources['intDiv'] += uop.prop.divCycles
