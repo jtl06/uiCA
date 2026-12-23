@@ -290,9 +290,9 @@ class WriteBuffer:
    def distanceInBlock(self, run, store):
       # the store's offset (as those of the run), or None if the run and the store together do not fit in one block
       terms, offset = self.getAddress(store)
-      if (terms is None) or (run.terms != terms) or (not store.width):
+      if (terms is None) or (run.terms != terms):
          return None
-      return offset if (max(run.high, offset + store.width // 8) - min(run.low, offset) <= self.block) else None
+      return offset if (max(run.high, offset + (store.width or 0) // 8) - min(run.low, offset) <= self.block) else None
 
    def enter(self, store, clock):
       isWide = (store.width or 0) >= 8 * self.block
