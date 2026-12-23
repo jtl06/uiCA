@@ -890,7 +890,8 @@ class Renamer:
                         other = next((o.reg for o in uop.prop.instr.outputRegOperands if getCanonicalReg(o.reg) != getCanonicalReg(op.reg)), op.reg)
                         entry = self.renameDict.setdefault(getCanonicalReg(other), RenameDictEntry(RenamedOperand(ready=-1), False))
                         self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(entry.renamedOp, False)
-                        self.absValGen.setAbstractValueForCurInstr(getCanonicalReg(op.reg), uop.prop.instr)
+                        # (also for addresses: the value of the other one)
+                        self.absValGen.setValueOfRegForCurInstr(getCanonicalReg(op.reg), other)
                         continue
                      self.curInstrRndRenameDict[getCanonicalReg(op.reg)] = RenameDictEntry(RenamedOperand(uop=uop, ready=-1), False)
                   if self.uArchConfig.idiomWritesFlags and (uop.prop.instr.foldedInputReg is None):

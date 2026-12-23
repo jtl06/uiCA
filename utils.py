@@ -65,6 +65,10 @@ class AbstractValueGenerator:
    def setAbstractValueForCurInstr(self, key, instr: Instr):
       self.curInstrRndAbstractValueDict[key] = self.__computeAbstractValue(instr)
 
+   def setValueOfRegForCurInstr(self, key, reg):
+      # the instruction gives the register the value that another one had before it
+      self.curInstrRndAbstractValueDict[key] = self.getAbstractValueForReg(reg)
+
    def finishCurInstr(self):
       self.abstractValueDict.update(self.curInstrRndAbstractValueDict)
       self.curInstrRndAbstractValueDict.clear()
