@@ -2494,6 +2494,8 @@ class Scheduler:
             continue
          if uop.blockedLoadFinished is not None:
             finishTime = uop.blockedLoadFinished
+            if uop.prop.isFirstUopOfInstr and (uop.prop.instr.TP is not None): # (as for every other uop: XSAVE, XRSTOR)
+               finishTime = max(finishTime, uop.dispatched + uop.prop.instr.TP)
 
          if uop.prop.isStoreAddressUop:
             addrReady = uop.dispatched + 5 # ToDo
