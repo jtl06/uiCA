@@ -1110,6 +1110,7 @@ class Renamer:
             uop.memRenamingBlocked = True
          return
       uop.storeBufferEntry = uop.blockingStore = youngest
+      uop.forwardFails = True # (as on the other CPUs; the cycles of a blocked load do not depend on it)
       uop.byteStores = byteStores
       uop.memRenamingBlocked = True
 
