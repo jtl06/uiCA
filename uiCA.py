@@ -812,7 +812,7 @@ class Renamer:
                            uop.storeBufferEntry = sbe
                      if (sbe is not None) and sbe.width and (accessWidth(uop.prop.instr) or 0) > sbe.width - 8 * overlapOffset:
                         uop.forwardFails = True
-                     if uop.forwardFails and self.uArchConfig.storeForwardFailInterval:
+                     if uop.forwardFails and self.uArchConfig.storeForwardFailInterval and not self.uArchConfig.storeForwardFailCommit:
                         uop.failSerial = self.failSerial
                      if (sbe is not None) and self.uArchConfig.memRenamingWidths:
                         uop.memRenamingBlocked = (not sbe.renamable) or ((accessWidth(uop.prop.instr) or 0) > (sbe.width or 0)) or (overlapOffset > 0)
