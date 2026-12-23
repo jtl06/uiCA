@@ -128,6 +128,8 @@ class MicroArchConfig:
       self.narrowStorePenalty = narrowStorePenalty
       # (block size, unit, window, delay): cycles per iteration in which the stores leave the store queue; see storeCommitCycles in utils.py
       self.storeCommitRule = storeCommitRule
+      # with storeCommitRule: no load starts in the cycles up to a run of stores that writes only a part of a unit (see storeCommitCycles)
+      self.storeCommitBlocksLoads = False
       # AMD (simple front end): if > 0, the op cache delivers one entry of up to this many macro-ops per cycle; an entry ends at the end of the loop
       self.opCacheEntryOps = opCacheEntryOps
       self.opCacheMaxFields = opCacheMaxFields
@@ -1058,6 +1060,9 @@ MicroArchConfigs['ADL-E'].fastAddBypassDelay = None
 # Probes: N independent vector writers behind a chain slow down from between 176 and 192; 182-196 reproduce 18 of 18
 MicroArchConfigs['ADL-E'].vecRegFileSize = 189
 MicroArchConfigs['ADL-E'].gprRegFileSize = None
+
+# Two byte stores to different blocks and 2, 4, 6, 8 loads: 2.5, 3.4, 3.9, 4.5 cycles; with 32-bit stores 2.0, 2.0, 2.7, 3.3
+MicroArchConfigs['ZEN3'].storeCommitBlocksLoads = True
 
 # Flags are renamed as one unit: an instruction that does not write every status flag waits for the old flags (1 cycle) and passes
 # them on, so the flag writers of a loop form one chain (probes: 'adc rax, rbx; X' x4 = 13.00 cycles for each of these; adc8 17.00)

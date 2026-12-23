@@ -833,7 +833,7 @@ def getInstructions(disas, uArchConfig: MicroArchConfig, archData, alignmentOffs
       from utils import storeCommitCycles
       stores = [instr for instr in instructions if instr.outputMemOperands]
       if stores:
-         stores[0].storeCommitCycles = storeCommitCycles(instructions, uArchConfig.storeCommitRule)
+         stores[0].storeCommitCycles = storeCommitCycles(instructions, uArchConfig.storeCommitRule, uArchConfig.storeCommitBlocksLoads)
 
    if uArchConfig.splitLoadCycles:
       if regBefore is None:

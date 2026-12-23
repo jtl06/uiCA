@@ -395,7 +395,7 @@ class AppendRule:
                self.loadsOfStore[a] = pairs
 
 
-def storeCommitCycles(instructions, rule):
+def storeCommitCycles(instructions, rule, blocksLoads=False):
    # MicroArchConfig.storeCommitRule = (block size, unit, window, delay): the cycles per iteration that the stores of a loop need to leave the
    # store queue. Stores leave it in program order, one run per cycle; a run is a sequence of consecutive stores to one aligned block. A
    # store that crosses into the next block takes part in two runs; a store as wide as a block is a run of its own. A run that writes only a part
@@ -404,7 +404,7 @@ def storeCommitCycles(instructions, rule):
    # The addresses are those of CanonicalAddresses, followed over several iterations (also through pointers that are kept in memory); addresses
    # with different terms are different blocks. The unknown terms are assumed to be multiples of 8 (or to align the widest store with these
    # terms in the first iteration, if its offset is not), with the alignment to the block for which the stores take the fewest cycles.
-   # A run is partial if it writes some, but not all bytes of an aligned unit. No load starts in the cycles from the run before a partial run up to the
+   # blocksLoads (MicroArchConfig.storeCommitBlocksLoads): a run is partial if it writes some, but not all bytes of an aligned unit. No load starts in the cycles from the run before a partial run up to the
    # partial run, so the loads (3 per cycle) need the remaining cycles. A partial run through a pointer that advances by an unknown amount may be
    # in the same block as the run before it, if that one is from the same stream (see addressStreams); it then blocks no loads.
    from math import gcd
@@ -440,8 +440,8 @@ def storeCommitCycles(instructions, rule):
    iterations = follow(2 * period + 2)
    warmup = period + 2
    repeated = set(s[0] for s in iterations[0]) & set(s[0] for s in iterations[1])
-   # the terms of pointers that advance by a known amount: they occur in more than one iteration
-   known = set(t for t, n in Counter(t for stores in iterations for t in set(s[0] for s in stores)).items() if n > 1)
+   # the terms of pointers that advance by a known amount: they occur in two successive iterations
+   known = set(s[0] for s1, s2 in zip(iterations, iterations[1:]) for s in s1 if any(s[0] == t[0] for t in s2))
 
    def cycles(start):
       # cycles per iteration for the stores, and those in which no load starts
@@ -496,7 +496,7 @@ def storeCommitCycles(instructions, rule):
             best, blocked = c, b
             start[terms] = r
    nLoads = sum(len(instr.inputMemOperands) for instr in instructions)
-   return max(best, blocked + nLoads / 3.0) if blocked else best
+   return max(best, blocked + nLoads / 3.0) if (blocksLoads and blocked) else best
 
 
 def mayBeMemRenamed(uArchConfig: MicroArchConfig, load: Instr, loadAddr: Dict, storeAddr: Dict, isLatestStore, nStoresBetween):
