@@ -3174,7 +3174,7 @@ def computeUopProperties(instructions: List[Instr], uArchConfig: MicroArchConfig
          sumOp = PseudoOperand()
          sumLat = 2 if any((op.reg in High8Regs) for op in instr.inputRegOperands) else 1
          outOps = instr.outputFlagOperands + instr.outputRegOperands
-         instr.UopPropertiesList = (loadUopProps + [UopProperties(instr, pcs[0], loadPseudoOps + instr.inputRegOperands, [sumOp], {sumOp: sumLat}),
+         instr.UopPropertiesList = (loadUopProps + [UopProperties(instr, pcs[0], instr.inputRegOperands + loadPseudoOps, [sumOp], {sumOp: sumLat}),
                                                     UopProperties(instr, pcs[1], instr.inputFlagOperands + [sumOp], storePseudoOps, {storePseudoOps[0]: 1})]
                                     + storeUopProps
                                     + [UopProperties(instr, pcs[2], instr.inputFlagOperands + [sumOp], outOps, {op: 1 for op in outOps})])
