@@ -1074,7 +1074,7 @@ class Renamer:
 
    def findStoresOfBytes(self, uop, sbe, isAppend):
       # MicroArchConfig.storeWriteBuffer: sets uop.blockingStore and uop.byteStores if the youngest store that wrote a byte of the load does not have all of
-      # them. sbe: the store that the load would read from (isAppend: at an unknown distance, so it is not in byteStores)
+      # them. If it has all, and a younger store to the same address hides it, the load reads from it (measured). sbe: the store that the load would read from (isAppend: at an unknown distance, so it is not in byteStores)
       nBytes = (accessWidth(uop.prop.instr) or 0) // 8
       if (not nBytes) or (not uop.prop.outputOperands): # (a prefetch does not wait for a value)
          return
@@ -1100,6 +1100,10 @@ class Renamer:
          return
       d = (youngest.offset - offset + CanonicalAddresses.M64 // 2) % CanonicalAddresses.M64 - CanonicalAddresses.M64 // 2
       if (d <= 0) and (d + youngest.width // 8 >= nBytes):
+         if youngest is not sbe: # it is behind a younger, narrower store to the same address
+            uop.storeBufferEntry = youngest
+            uop.forwardFails = False
+            uop.memRenamingBlocked = True
          return
       uop.storeBufferEntry = uop.blockingStore = youngest
       uop.byteStores = byteStores
