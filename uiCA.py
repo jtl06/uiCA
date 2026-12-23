@@ -2048,8 +2048,9 @@ def getAccessWeight(prop, weights):
 
 def isLoopBranchUop(prop):
    # MicroArchConfig.wbNoLoopBranch: the uops of the instruction that closes the loop: a branch, possibly fused with a compare or an ALU operation, or LOOP
+   # (not the stack-synchronization uop before it)
    instr = prop.instr
-   return instr.isLastDecodedInstr() and (instr.isBranchInstr or instr.macroFusedWithNextInstr)
+   return (instr.isLastDecodedInstr() and (instr.isBranchInstr or instr.macroFusedWithNextInstr) and any((p is prop) for p in instr.UopPropertiesList))
 
 INT_DIVIDE_RE = re.compile(r'^I?DIV[ _]') # see MicroArchConfig.intDividerPort
 INT_DIVIDE_NARROW_RE = re.compile(r'[(, ](R8[lh]|[RM](8|16))[,)]')
