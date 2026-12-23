@@ -2031,14 +2031,17 @@ def isFMAUnitUop(prop):
 
 def getAccessWeight(prop, weights):
    # MicroArchConfig.accessWeights: weight of a load or store-data uop, None for other uops. A load counts with the widest vector register that the
-   # instruction names, if this is wider than its memory operand
+   # instruction names, if this is wider than its memory operand; a store with what it writes (a store of a scatter: one element)
    if not (prop.isLoadUop or prop.isStoreDataUop):
       return None
    instrStr = prop.instr.instrStr
    if instrStr.startswith('PREFETCH'):
       return min(weights)
-   nBytes = (memWidth(instrStr) or 0) // 8
-   if prop.isLoadUop:
+   nBytes = (accessWidth(prop.instr) or 0) // 8
+   scatter = re.match(r'VP?SCATTER[DQ](D|PS|Q|PD) ', instrStr)
+   if scatter and prop.isStoreDataUop:
+      nBytes = 4 if scatter.group(1) in ('D', 'PS') else 8
+   elif prop.isLoadUop or (not nBytes):
       nBytes = max([nBytes] + [n for reg, n in (('XMM', 16), ('YMM', 32), ('ZMM', 64)) if reg in instrStr])
    nBytes = nBytes or 8
    return next((w for n, w in zip((4, 8, 16, 32), weights) if nBytes <= n), weights[4])
