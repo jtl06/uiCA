@@ -9,7 +9,7 @@ class MicroArchConfig:
                 moveEliminationSIMDSlots=4, moveEliminationGPRAllAliasesMustBeOverwritten=True, LSDEnabled=True, LSDUnrolling={}, fastPointerChasing=True,
                 slow256BitMemAcc=False, DSBBlockSize=32, simplePortAssignment=False, isAMD=False, loadPorts='23', storeAddrPorts='78',
                 storeDataPorts='49', fusiblePorts='237', dividerPort='0', loadLatency=5, portNames=None, experimental=False, portAssignment=None,
-                renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, storeCommitRule=None, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, opCacheMaxFields=0, memRenamingWidths=None,
+                renameImmediateFolding=False, takenBranchPort=None, memoryRenaming=None, sameRegMoveEliminated=False, loadLineSlots=None, dataFrom=None, storeForwardDelay=4, storeLineRestrictedPorts='', narrowStorePenalty=0, storeCommitRule=None, opCacheEntryOps=0, simpleRMWForwardDelay=0, rmwForwardDelay=None, vectorStoreDataPorts='', opCacheEntryFields=0, memRenamingWidths=None,
                 memRenamingExcluded=(), memRenamingFoldedCheck=False, storeForwardFailDelay=0,
                 loadValueNumbering=False, canonicalAddresses=False, canonicalMatchRenamed=True, memRenamingAddressForms='all',
                 memRenamingLatestStore=False, memRenamingMaxStores=None, memRenamingRulesForAll=False, microcodeOps=0, microcodeWidth=4, foldedShiftDelay=0, loadOpForwardDelay=None, rotateCarryRMWForwardDelay=None, domainBypassDelay=0, fpSchedulerSize=0, fpSchedulerPorts='', splitLoadCycles=0,
@@ -129,8 +129,10 @@ class MicroArchConfig:
       self.storeCommitBlocksLoads = False
       # AMD (simple front end): if > 0, the op cache delivers one entry of up to this many macro-ops per cycle; an entry ends at the end of the loop
       self.opCacheEntryOps = opCacheEntryOps
-      self.opCacheMaxFields = opCacheMaxFields
-      self.opCacheEntryFields = opCacheEntryFields # if > 0: maximum number of immediate and displacement fields in an op cache entry
+      # fields (immediates, displacements, branch targets) that fit in an entry; each two more take one of its op slots
+      self.opCacheEntryFields = opCacheEntryFields
+      # if > 0: the address of one 64-byte line of code is generated per cycle, up to this many ahead; an entry waits for the lines of its instructions
+      self.opCacheLinesAhead = 0
       # AMD: capacity of the op cache: number of sets (None: every loop fits), entries per set, and the number of entries that are written after
       # an iteration has missed (see opCacheMissPoints in uiCA.py). Code that misses comes from the decoders: up to decodeInstrs instructions
       # and decodeBytes bytes per cycle; an instruction longer than decodeLongInstrBytes is only decoded as the first one of a cycle
@@ -236,6 +238,10 @@ class MicroArchConfig:
       # AMD: if > 0, a dispatch group contains at most this many uops that can use a load port (loads and store addresses; a read-modify-write
       # counts once); an instruction that would exceed it starts the next group, unless it is the first with such uops
       self.memOpsPerGroup = memOpsPerGroup
+      # if > 0: the instructions of an issue group are in at most this many 64-byte lines of code (lines of different iterations count separately; an
+      # instruction or fused pair that crosses a line boundary is in both), and at most this many of them are branches (a fused pair is one)
+      self.linesPerGroup = 0
+      self.branchesPerGroup = 0
       # AMD: if not None, a uop that only has load ports gets, among its ports, the one with the fewest uops of the current dispatch group (uops of earlier
       # groups do not count); ties: this port first, then the one that was not used for the longest time
       self.aguGroupPort = aguGroupPort
@@ -410,12 +416,18 @@ class MicroArchConfig:
       # sustained rate times the length of the window); then it stops (nothing is issued or dispatched) until the average since the start of the window
       # is down to the sustained rate (activityRates: for code with YMM registers, without them, and with 256-bit operations that raise the power
       # license). Activity: activityPerCycle for each cycle in which the thread is not stopped, and activityWeights for each dispatched uop (loads,
-      # store data, other uops; each for 256 bits, for other vector registers, and for general-purpose registers only)
+      # store data, other uops; each for 256 bits, for other vector registers, and for general-purpose registers only). With accessWeights, these
+      # replace both: loads and store data by the number of bytes (up to 4, 8, 16, 32, 64; see getAccessWeight in uiCA.py), and a cycle in which the
+      # thread is not stopped; accessWeights[1] in code with a ZMM register, accessWeights[0] in other code.
+      # activityUnits, if > 0: a second limit of the same kind: loads, store data and uops of the multiply-add unit (isFMAUnitUop in uiCA.py) that
+      # the core sustains per 1000 cycles
       self.activityWindow = 0
       self.activityRates = (0, 0, 0)
       self.activityTrigger = 0
       self.activityWeights = ((0, 0, 0), (0, 0, 0), (0, 0, 0))
       self.activityPerCycle = 0
+      self.accessWeights = ()
+      self.activityUnits = 0
       # if > 0: at most this many unlaminated uops (entries of the instruction queue with several issue slots) are issued per cycle; the next one starts the
       # next issue group
       self.unlaminatedPerCycle = 0
@@ -432,15 +444,6 @@ class MicroArchConfig:
       self.retireDelay = 0
       # with wbConflictPorts: the uop with the branch that closes the loop neither needs nor takes a result cycle
       self.wbNoLoopBranch = False
-      # (a, m, w): loads, stores and the uops of the multiply-add unit share an account. Each cycle adds a (up to m); each dispatched load, store-data or
-      # multiply-add uop (isFMAUnitUop in uiCA.py) takes w; only the last kind waits until the account holds w, and younger uops of its port may
-      # overtake it
-      self.fmaUnitBudget = ()
-      # (a, m): loads and stores take from an account to which each cycle adds a (up to m). A load or store-data uop is only dispatched while the account is
-      # above 0 (otherwise its port stays idle, also for younger uops), and takes its weight, by the number of bytes (up to 4, 8, 16, 32, 64; see
-      # getAccessWeight in uiCA.py): accessWeights[1] in code with a ZMM register, accessWeights[0] in other code
-      self.accessBudget = ()
-      self.accessWeights = ()
       # with intDividerPort, instead of intDividerPortCycles: further cycles in which the port takes no other uop after a divide, by the size of the divisor
       # (up to 16 bits, 32, 64); the uop that occupies the divider is then the first uop of the instruction that can only use intDividerPort
       self.intDividerPortCyclesBySize = ()
@@ -681,14 +684,11 @@ MicroArchConfigs['ZEN3'] = MicroArchConfig(
                         (('DPPS (XMM, XMM', 'VDPPS (XMM, XMM, XMM', 'VDPPS (YMM'), 3, 0)),
    divCarriedRemainder = ((('DIV (R64', 'DIV (M64'), 9, 12), (('DIV (R32', 'DIV (M32'), 3, 6)),
    # perf, Ryzen 7 7735U: 8 nops + dec/jnz (9 macro-ops): 2 cycles per iteration (dispatch width alone: 1.5); 10 nops: 2; 12: 2.17; 14: 2.5.
-   # An entry does not span a 64-byte boundary, and a 64-bit immediate uses two slots (4 x 'mov r64, imm64' + dec/jnz: 2 cycles; 7 (70 bytes): 3)
+   # 7 'mov r64, imm64' (70 bytes) + dec/jnz: 3 (fields and lines, see below)
    opCacheEntryOps = 8,
-   # perf, Ryzen 7 7735U (microbench SET=opc): immediate and displacement fields (8 or 32 bits, integer or vector instructions) also limit an
-   # entry: with 8 macro-ops at most 3 (two loads with displacements and one immediate: 1.34 cycles per iteration; two immediates: 2.00), each
-   # unused op slot holds two more, and at most 5 in total (7 ops and 5 fields: 1.28; 6 ops and 6 fields: 2.00); the size of the fields and of
-   # the instructions does not matter
-   opCacheEntryFields = 3,
-   opCacheMaxFields = 5,
+   # perf, Ryzen 7 7735U (microbench SET=opc): 32-bit fields also limit an entry: with 8 macro-ops at most 4, the branch target included (two loads with
+   # displacements, one immediate and the loop branch: 1.34 cycles per iteration; two immediates: 2.00); each unused op slot holds two more
+   opCacheEntryFields = 4,
    # Instructions with more than two macro-ops are microcoded. Such an instruction ends its op-cache entry (it may still join the entry
    # before it), and no other instruction is delivered until the microcode sequencer has delivered its macro-ops, 4 per cycle. Fitted on
    # random loops (perf, Ryzen 7 7735U, microbench dev9): 'pcmpestri xmm1, [rsi+r14+32], 1' with 7 integer instructions: 5.01 cycles per
@@ -1103,6 +1103,12 @@ MicroArchConfigs['ZEN3'].memRenamingRulesForAll = True
 # A switch and back costs no cycles that the queue in front of dispatch does not hide (an extra one: -4 to -9 cycles); not modeled.
 MicroArchConfigs['ZEN3'].opCacheSets = 64
 MicroArchConfigs['ZEN3'].opCacheFillEntries = 127
+# Round 18 (perf, Ryzen 7 7735U): entries are filled across the 64-byte lines of the code, but the front end generates the address of one line per cycle,
+# and a dispatch group takes its instructions from at most two lines and has at most two branches (704 bodies of nops and never-taken branches: all right,
+# 442 without this). 444 random loops at different offsets, predicted before they were measured, within 5 %: 63.5 -> 84.9
+MicroArchConfigs['ZEN3'].opCacheLinesAhead = 8
+MicroArchConfigs['ZEN3'].linesPerGroup = 2
+MicroArchConfigs['ZEN3'].branchesPerGroup = 2
 MicroArchConfigs['ZEN3'].microcodeAlone = True
 MicroArchConfigs['ZEN3'].aluSlotMicrocodeCovers = True
 # perf, Ryzen 7 7735U (round 17): the results of ALU1 (1, 3 or 4 cycles) conflict; widening multiplies claim the cycle of their first result (measured, for
@@ -1313,12 +1319,16 @@ MicroArchConfigs['ICX'].wbConflictPorts = '015'
 MicroArchConfigs['ICX'].wbMaxOvertakes = 71
 MicroArchConfigs['ICX'].wbNoLoopBranch = True
 
-# Loads, stores and uops of the multiply-add unit: at most 4.5 per cycle in the long run. A fit; the mechanism is not known.
-MicroArchConfigs['ICX'].fmaUnitBudget = (9, 300, 2)
-
-# Loads and stores by their width (weights measured): about 5 accesses of up to 8 bytes per cycle, 4.4 of 16, 3.2 of 32, 1.1 of 64
-MicroArchConfigs['ICX'].accessBudget = (1000, 5000)
-MicroArchConfigs['ICX'].accessWeights = ((200, 200, 225, 313, 870), (336, 372, 444, 588, 876))
+# The limiter of the core (perf, Xeon Gold 6314U, round 18): dense code runs at full speed and stops once in every 128 cycles, for 5 to 70 cycles, until
+# the window ends (seen with an edge counter of the empty cycles and with branch records: one long iteration in each window). Two limits: the loads and stores by
+# their width (loads and stores count alike, other uops nothing; the last value is that of a running cycle), and 4.46 loads, stores and uops of the
+# multiply-add unit per cycle. 39 random loops made after the values were fixed, within 2 %: 51 -> 97, within 5 %: 77 -> 100 (before: fmaUnitBudget and
+# accessBudget, two fitted accounts, now removed)
+MicroArchConfigs['ICX'].activityWindow = 128
+MicroArchConfigs['ICX'].activityRates = (1000, 1000, 1000)
+MicroArchConfigs['ICX'].activityTrigger = 1000
+MicroArchConfigs['ICX'].activityUnits = 4460
+MicroArchConfigs['ICX'].accessWeights = ((200, 200, 229, 314, 870, 0), (305, 341, 413, 550, 832, 101))
 
 # DIV and IDIV have a divider behind port 1; a 64-bit divide keeps the port busy for one more cycle (measured)
 MicroArchConfigs['ICX'].intDividerPort = '1'

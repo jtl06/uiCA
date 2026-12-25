@@ -607,6 +607,8 @@ class Renamer:
       nEntries = 0 # entries of the IDQ that are issued in this cycle
       nUnlaminated = 0 # those with several fused uops
       nMemOps = 0 # MicroArchConfig.memOpsPerGroup
+      codeLines = [] # MicroArchConfig.linesPerGroup
+      nBranches = 0 # MicroArchConfig.branchesPerGroup
       nExtraSlots = self.microcodeSlots # MicroArchConfig.twoSlotIndexedMem
       microcoded = None # MicroArchConfig.microcodeDispatch: the microcoded instruction that starts in this cycle
       hasMicrocode = False # whether the group has uops of a microcoded instruction
@@ -651,6 +653,16 @@ class Renamer:
             if n and nMemOps and (nMemOps + n > self.uArchConfig.memOpsPerGroup):
                break
             nMemOps += n
+         if firstUnfusedUop.prop.isFirstUopOfInstr and not isinstance(firstUnfusedUop, StackSyncUop):
+            instrI = firstUnfusedUop.instrI
+            newLines = [l for l in sorted({(instrI.rnd, l) for l in getCodeLines(instrI)}) if l not in codeLines]
+            isBranch = (instrI.instr.isBranchInstr or instrI.instr.macroFusedWithNextInstr)
+            if self.uArchConfig.linesPerGroup and codeLines and (len(codeLines) + len(newLines) > self.uArchConfig.linesPerGroup):
+               break
+            if self.uArchConfig.branchesPerGroup and (nBranches + isBranch > self.uArchConfig.branchesPerGroup):
+               break
+            codeLines += newLines
+            nBranches += isBranch
          nEntries += 1
          hasMicrocode = hasMicrocode or bool(firstUnfusedUop.prop.instr.microcodeDispatch and not isinstance(firstUnfusedUop, StackSyncUop))
          self.issueSlots.extend(range(len(renamerUops) + nExtraSlots, len(renamerUops) + nExtraSlots + len(fusedUops)))
@@ -1153,6 +1165,8 @@ class FrontEnd:
       # loops that do not fit in the op cache (see MicroArchConfig.opCacheSets): where each iteration switches to the decoders; empty: never
       self.opCacheMissPoints = []
       self.opCacheHits = None # number of instructions before the switch that are still to be delivered in this iteration (None: no switch)
+      self.nCodeLinesAhead = 0 # MicroArchConfig.opCacheLinesAhead: 64-byte lines whose address is generated and from which nothing was delivered yet
+      self.lastCodeLine = (0, 0) # (round, line) of the last instruction delivered from the op cache
       self.fetchedBytes = 0 # code bytes that the decoders have available
       self.lastDecodeClock = 0
       if uArchConfig.opCacheSets and (not unroll):
@@ -1239,6 +1253,7 @@ class FrontEnd:
       if len(self.instructionQueue) + self.uArchConfig.preDecodeWidth > self.uArchConfig.IQWidth:
          self.perfEvents.setdefault(clock, {})['IQFull'] = 1
 
+      self.nCodeLinesAhead = min(self.nCodeLinesAhead + 1, self.uArchConfig.opCacheLinesAhead)
       if len(self.IDQ) + self.uArchConfig.DSBWidth > self.uArchConfig.IDQWidth:
          self.perfEvents.setdefault(clock, {})['IDQFull'] = 1
          return
@@ -1252,22 +1267,15 @@ class FrontEnd:
          elif len(self.IDQ) + self.uArchConfig.opCacheEntryOps <= self.uArchConfig.IDQWidth:
             nOps = 0
             nFields = 0
-            entryWindow = None
-            entryOps = self.uArchConfig.opCacheEntryOps
             while True:
                if not self.opCacheRound:
                   self.opCacheRound = deque(self.newRound())
                instrI = self.opCacheRound[0]
-               # a 64-bit immediate uses two slots; an entry only contains instructions that end in the same 64-byte block (an instruction that
-               # crosses a boundary belongs to the next block)
-               slots = 1 if instrI.instr.microcodeDispatch else len(instrI.uops) + (1 if 'I64' in instrI.instr.instrStr else 0)
-               window = (instrI.address + len(instrI.instr.opcode) // 2 - 1) // 64
-               fields = instrI.instr.opCacheFields
-               if (entryWindow is not None) and ((nOps + slots > entryOps) or (window != entryWindow)
-                                                 or (self.uArchConfig.opCacheEntryFields and (nFields + fields > self.opCacheFieldCapacity(nOps + slots)))):
+               slots, fields = opCacheSlotsAndFields(instrI)
+               if nOps and slots and (not fitsInOpCacheEntry(nOps + slots, nFields + fields, self.uArchConfig)):
                   break
-               if entryWindow is None:
-                  entryWindow = window
+               if not self.codeLinesAreReady(instrI):
+                  break
                self.opCacheRound.popleft()
                if self.opCacheHits is not None:
                   self.opCacheHits -= 1
@@ -1359,10 +1367,16 @@ class FrontEnd:
             self.IDQ.append(lamUop)
             lamUop.addedToIDQ = clock
 
-   def opCacheFieldCapacity(self, nOps):
-      # see MicroArchConfig.opCacheEntryFields: fields in an entry with nOps macro-ops; each unused op slot holds two more fields
-      c = self.uArchConfig
-      return min(c.opCacheMaxFields, c.opCacheEntryFields + 2 * (c.opCacheEntryOps - nOps))
+   def codeLinesAreReady(self, instrI):
+      # MicroArchConfig.opCacheLinesAhead: whether the addresses of the instruction's 64-byte lines have been generated; uses the new ones
+      if self.uArchConfig.opCacheLinesAhead:
+         for line in getCodeLines(instrI):
+            if (instrI.rnd, line) > self.lastCodeLine:
+               if not self.nCodeLinesAhead:
+                  return False
+               self.nCodeLinesAhead -= 1
+               self.lastCodeLine = (instrI.rnd, line)
+      return True
 
    # For loops that do not fit in the op cache. Starts the next iteration if the current one is complete, and returns the number of instructions
    # that are still to be delivered from the op cache (None: all).
@@ -2007,19 +2021,23 @@ def getActivityRate(instructions, uArchConfig):
       return uArchConfig.activityRates[2]
    return uArchConfig.activityRates[0 if wide else 1]
 
-def getActivity(prop, weights):
-   # MicroArchConfig.activityWeights: the activity of a uop when it is dispatched. A store counts once, with its data; loads and stores by the width
-   # of their memory operand (so a broadcast is a narrow load), other uops by their widest register
+def getActivity(prop, uArchConfig, codeUsesZMM):
+   # MicroArchConfig.activityWindow: what the dispatch of a uop adds to the two activities of the window. A store counts once, with its data.
+   if (not uArchConfig.activityWindow) or prop.isStoreAddressUop:
+      return (0, 0)
+   isMemUop = (prop.isLoadUop or prop.isStoreDataUop)
+   units = 1000 if (uArchConfig.activityUnits and (isMemUop or isFMAUnitUop(prop))) else 0
+   if uArchConfig.accessWeights:
+      return (getAccessWeight(prop, uArchConfig.accessWeights[1 if codeUsesZMM else 0]) if isMemUop else 0, units)
+   # activityWeights: loads and stores by the width of their memory operand (so a broadcast is a narrow load), other uops by their widest register
    instrStr = prop.instr.instrStr
-   if prop.isLoadUop or prop.isStoreDataUop:
+   if isMemUop:
       width = 0 if ('M256' in instrStr) else 1 if (('XMM' in instrStr) or ('YMM' in instrStr)) else 2
-      return weights[0 if prop.isLoadUop else 1][width]
-   if prop.isStoreAddressUop:
-      return 0
-   return weights[2][0 if ('YMM' in instrStr) else 1 if ('XMM' in instrStr) else 2]
+      return (uArchConfig.activityWeights[0 if prop.isLoadUop else 1][width], units)
+   return (uArchConfig.activityWeights[2][0 if ('YMM' in instrStr) else 1 if ('XMM' in instrStr) else 2], units)
 
 def isFMAUnitUop(prop):
-   # MicroArchConfig.fmaUnitBudget
+   # MicroArchConfig.activityUnits
    if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop or prop.divCycles or (not prop.possiblePorts):
       return False
    name = vecInstrName(prop.instr.instrStr)
@@ -2028,13 +2046,11 @@ def isFMAUnitUop(prop):
    return name.startswith('PCLMUL') or (('0' in prop.possiblePorts) and (vecInstrClass(prop.instr.instrStr) in ('fpAddMul', 'fpOther', 'intMul', 'aes')))
 
 def getAccessWeight(prop, weights):
-   # MicroArchConfig.accessWeights: weight of a load or store-data uop, None for other uops. A load counts with the widest vector register that the
+   # MicroArchConfig.accessWeights: weight of a load or store-data uop. A load counts with the widest vector register that the
    # instruction names, if this is wider than its memory operand; a store with what it writes (a store of a scatter: one element)
-   if not (prop.isLoadUop or prop.isStoreDataUop):
-      return None
    instrStr = prop.instr.instrStr
    if instrStr.startswith('PREFETCH'):
-      return min(weights)
+      return weights[0]
    nBytes = (accessWidth(prop.instr) or 0) // 8
    scatter = re.match(r'VP?SCATTER[DQ](D|PS|Q|PD) ', instrStr)
    if scatter and prop.isStoreDataUop:
@@ -2105,15 +2121,12 @@ class Scheduler:
       # MicroArchConfig.activityWindow
       self.activityRate = 0 # set in runSimulation
       self.activityStart = 0 # the cycle in which the window started
-      self.activity = 0 # of the window so far
+      self.activity = [0, 0] # of the window so far, for the two limits
+      self.activityPerCycle = uArchConfig.activityPerCycle # set in runSimulation if there are accessWeights
       self.stoppedUntil = 0
       self.resumed = [] # the cycles in which the thread went on after a stop
       self.activityOfUop = {} # properties of a uop -> getActivity
-      self.fmaBudget = 0 # MicroArchConfig.fmaUnitBudget: the account
-      self.fmaUnitUops = {} # properties of a uop -> isFMAUnitUop
-      self.accessAccount = 0 # MicroArchConfig.accessBudget
       self.codeUsesZMM = False # set in runSimulation
-      self.accessWeights = {} # properties of a uop -> getAccessWeight
       self.writeBuffer = None # MicroArchConfig.storeWriteBuffer: that of the reorder buffer, set in runSimulation
 
    def isFull(self):
@@ -2231,17 +2244,6 @@ class Scheduler:
          n += 1
       return n
 
-   def getAccessWeight(self, prop):
-      if prop not in self.accessWeights:
-         self.accessWeights[prop] = getAccessWeight(prop, self.uArchConfig.accessWeights[1 if self.codeUsesZMM else 0])
-      return self.accessWeights[prop]
-
-   def usesFMAUnit(self, prop):
-      res = self.fmaUnitUops.get(prop)
-      if res is None:
-         res = self.fmaUnitUops[prop] = isFMAUnitUop(prop)
-      return res
-
    def isStopped(self, clock):
       # MicroArchConfig.activityWindow
       return clock < self.stoppedUntil
@@ -2251,18 +2253,22 @@ class Scheduler:
       cfg = self.uArchConfig
       if self.isStopped(clock):
          return
-      if self.activity > self.activityRate * cfg.activityTrigger * cfg.activityWindow // 1000:
-         # until the average is down to the sustained rate (to the nearest cycle)
-         self.stoppedUntil = self.activityStart + (self.activity + self.activityRate // 2) // self.activityRate
+      ends = []
+      for activity, rate in zip(self.activity, (self.activityRate, cfg.activityUnits)):
+         if rate and (activity > rate * cfg.activityTrigger * cfg.activityWindow // 1000):
+            # until the average is down to the sustained rate (to the nearest cycle)
+            ends.append(self.activityStart + (activity + rate // 2) // rate)
+      if ends:
+         self.stoppedUntil = max(ends)
          self.activityStart = max(self.stoppedUntil, clock)
-         self.activity = 0
+         self.activity = [0, 0]
          self.resumed.append(self.activityStart)
          if self.isStopped(clock):
             return
       elif clock - self.activityStart >= cfg.activityWindow:
          self.activityStart = clock
-         self.activity = 0
-      self.activity += cfg.activityPerCycle
+         self.activity = [0, 0]
+      self.activity[0] += self.activityPerCycle
 
    def dispatchUops(self, clock):
       applicablePorts = self.allPortsList[:]
@@ -2284,14 +2290,6 @@ class Scheduler:
          uop3 = self.readyQueue['3'][0][1]
          if uop2.prop.isLoadUop and uop3.prop.isLoadUop and (('M256' in uop2.instrI.instr.instrStr) or ('M256' in uop3.instrI.instr.instrStr)):
             applicablePorts.remove('3' if uop2.idx < uop3.idx else '2')
-
-      fmaUnitBudget = self.uArchConfig.fmaUnitBudget
-      if fmaUnitBudget:
-         self.fmaBudget = min(self.fmaBudget + fmaUnitBudget[0], fmaUnitBudget[1])
-
-      accessBudget = self.uArchConfig.accessBudget
-      if accessBudget:
-         self.accessAccount = min(self.accessAccount + accessBudget[0], accessBudget[1])
 
       gprReadsLeft = self.uArchConfig.gprReadPorts
       if gprReadsLeft:
@@ -2320,8 +2318,6 @@ class Scheduler:
             continue # MicroArchConfig.queueBinding
          if not queue:
             continue
-         if accessBudget and (self.accessAccount <= 0) and (self.getAccessWeight(queue[0][1].prop) is not None):
-            continue # MicroArchConfig.accessBudget
          if self.uArchConfig.gprReadPorts:
             # MicroArchConfig.gprReadPorts: the oldest ready uop decides, also if a younger one is dispatched, or none
             nReads = self.nGPRReads(queue[0][1], clock)
@@ -2334,8 +2330,6 @@ class Scheduler:
             taken = self.wbTaken[port]
             uop = None
             for e in sorted(queue):
-               if fmaUnitBudget and (self.fmaBudget < fmaUnitBudget[2]) and self.usesFMAUnit(e[1].prop):
-                  continue
                lats = e[1].prop.latencies
                # MicroArchConfig.wbFirstResult: the first result (only latencies of 0, e.g., LEA of a register alone: the cycle of the dispatch)
                l = min((l for l in lats.values() if l), default=0) if self.uArchConfig.wbFirstResult else max(lats.values(), default=0)
@@ -2372,14 +2366,8 @@ class Scheduler:
 
          if self.uArchConfig.activityWindow:
             if uop.prop not in self.activityOfUop:
-               self.activityOfUop[uop.prop] = getActivity(uop.prop, self.uArchConfig.activityWeights)
-            self.activity += self.activityOfUop[uop.prop]
-
-         if fmaUnitBudget and (uop.prop.isLoadUop or uop.prop.isStoreDataUop or self.usesFMAUnit(uop.prop)):
-            self.fmaBudget -= fmaUnitBudget[2]
-
-         if accessBudget:
-            self.accessAccount -= self.getAccessWeight(uop.prop) or 0
+               self.activityOfUop[uop.prop] = getActivity(uop.prop, self.uArchConfig, self.codeUsesZMM)
+            self.activity = [a + b for a, b in zip(self.activity, self.activityOfUop[uop.prop])]
 
          uop.dispatched = clock
          self.uops.remove(uop)
@@ -3264,7 +3252,7 @@ def opCacheMissPoints(instrInstances, uArchConfig: MicroArchConfig):
    curSlots = curFields = 0
    for i, instrI in enumerate(instrInstances):
       slots, fields = opCacheSlotsAndFields(instrI)
-      if (not entries) or (curSlots + slots + max(0, -(-(curFields + fields - 4) // 2)) > uArchConfig.opCacheEntryOps):
+      if (not entries) or (slots and (not fitsInOpCacheEntry(curSlots + slots, curFields + fields, uArchConfig))):
          entries.append(((instrI.address // 64) % uArchConfig.opCacheSets, i))
          curSlots = curFields = 0
       curSlots += slots
@@ -3299,18 +3287,30 @@ def opCacheMissPoints(instrInstances, uArchConfig: MicroArchConfig):
       missPoints.append(missPoint)
 
 
-# op slots and 32-bit fields that an instruction takes in an op-cache entry (see MicroArchConfig.opCacheSets)
+# each two fields (immediates, displacements, branch targets) beyond opCacheEntryFields take one of the op slots of the entry
+def fitsInOpCacheEntry(slots, fields, uArchConfig: MicroArchConfig):
+   return slots + max(0, -(-(fields - uArchConfig.opCacheEntryFields) // 2)) <= uArchConfig.opCacheEntryOps
+
+
+# op slots and 32-bit fields that an instruction takes in an op-cache entry. A branch counts with the instruction that it is fused with.
 def opCacheSlotsAndFields(instrI):
    instr = instrI.instr
    if instr.macroFusedWithPrevInstr:
-      return 0, 1
+      return 0, 0
    is64BitImm = ('I64' in instr.instrStr)
    isRMW = bool(instr.inputMemOperands and instr.outputMemOperands)
    isIndexedGPRStore = (any(op.memAddr.get('index') for op in instr.outputMemOperands)
                         and all(getCanonicalReg(op.reg) in GPRegs for op in instr.inputRegOperands))
-   slots = 2 if (isRMW or isIndexedGPRStore) else min(2, len(instrI.uops))
-   fields = 0 if instr.instrStr.startswith('NOP') else instr.opCacheFields + is64BitImm + instr.isBranchInstr
+   slots = 1 if instr.microcodeDispatch else 2 if (isRMW or isIndexedGPRStore) else min(2, len(instrI.uops))
+   fields = 0 if instr.instrStr.startswith('NOP') else instr.opCacheFields + is64BitImm + (instr.isBranchInstr or instr.macroFusedWithNextInstr)
    return slots, fields
+
+
+# the 64-byte lines of code in which an instruction (with the branch that is fused with it) starts and ends
+def getCodeLines(instrI):
+   instr = instrI.instr
+   nBytes = len(instr.opcode) // 2 + instr.nFusedBranchBytes
+   return (instrI.address // 64, (instrI.address + nBytes - 1) // 64)
 
 
 def split64ByteBlockTo16ByteBlocks(cacheBlock):
@@ -3939,8 +3939,9 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    scheduler.writeBuffer = rb.writeBuffer
    if uArchConfig.activityWindow:
       scheduler.activityRate = getActivityRate(instructions, uArchConfig)
-
-   scheduler.codeUsesZMM = any(('ZMM' in instr.instrStr) for instr in instructions)
+      scheduler.codeUsesZMM = any(('ZMM' in instr.instrStr) for instr in instructions)
+      if uArchConfig.accessWeights:
+         scheduler.activityPerCycle = uArchConfig.accessWeights[1 if scheduler.codeUsesZMM else 0][5]
 
    perfEvents: Dict[int, Dict[str, int]] = {}
    unroll = (not instructions[-1].isBranchInstr)
