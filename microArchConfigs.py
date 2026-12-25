@@ -18,8 +18,7 @@ class MicroArchConfig:
                 moveElimBlockedSlots=(), lsdLineDelivery=False, schedulerQueues=(), fastAddBypassDelay=0, aesBypassDelay=0, regLatencyOverrides=(), shaSrcBypassDelay=0, domainBypassDelayMap=(), gmFlagMerge=(), gmZeroIdiomNoPort=(), gmDestFalseDep=(), movssMergeLatency=0, scalarMoveIntDomain=False, wbConflictPorts='', wbFmaOnly=False, wbLatClasses=False, wbGprOnly=False, gprVecLatencyOverrides=(),
                 complexAddressLoadDelay=0, sharedThroughputKeys=(), gprReadPorts=0,
                 zeroLatencyDestNotRead=False, wbMaxOvertakes=None,
-                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, vecMemBudget=0, vecMemBudgetCap=0,
-                vecMemWeights=(0, 0, 0, 0), memBudgetWeights=(0, 0), secondTakenBranchPort=None, storePairFoldedOffsets=False,
+                fastAddDelaysAllInputs=False, foldedShiftPortCycles=0, unlaminatedStartEntries=0, secondTakenBranchPort=None, storePairFoldedOffsets=False,
                 memOpsPerGroup=0, aguGroupPort='', twoSlotIndexedMem=False, loadQueueSize=0, loadQueueHold=0, fpSchedulers=(), divCarriedRemainder=(), microcodeDispatch=(), storeForwardAppend=False):
       self.name = name
       self.XEDName = XEDName # see obj/wkit/bin/xed -chip-check-list
@@ -228,9 +227,7 @@ class MicroArchConfig:
       self.sharedThroughputKeys = sharedThroughputKeys
       # if > 0: the uops dispatched in one cycle read at most this many general-purpose registers from the register file (Scheduler.dispatchUops
       # and Scheduler.nGPRReads); the ports are served by kind: ALU, load, store data, store address; a port whose oldest ready uop does not fit
-      # stays idle in this cycle. With vecMemBudget (no CPU has both), the ports are served in the order of the budget, which depends on it, also
-      # when no uop waits for an account; the oldest ready uop of a port is counted, also if wbConflictPorts or the budget then dispatch a
-      # younger one or none
+      # stays idle in this cycle; the oldest ready uop of a port is counted, also if wbConflictPorts then dispatches a younger one or none
       self.gprReadPorts = gprReadPorts
       # if True: a register operand that an instruction only writes (according to XED) is not an input if uops.info measured a latency of 0 from
       # its old value to all outputs (POPCNT, LZCNT, TZCNT with 32- and 64-bit registers; the mask blends), unless the form merges under a mask
@@ -318,15 +315,6 @@ class MicroArchConfig:
       # if > 0: an unlaminated uop (one entry of the instruction queue, several issue slots) can only be issued if it is one of the first this many
       # entries that are issued in the cycle; otherwise it starts the next issue group
       self.unlaminatedStartEntries = unlaminatedStartEntries
-      # if > 0: 256-bit operations share a budget per cycle with loads and stores. Each cycle adds vecMemBudget to each of two accounts (which
-      # hold at most vecMemBudgetCap); a uop that needs an account is only dispatched while it is above 0, and its weight is subtracted (the
-      # account may become negative). First account: a load or store-data uop takes its weight in vecMemWeights (256-bit load, narrower load,
-      # 256-bit store, narrower store) but does not wait; a 256-bit operation of the class isBudgetVecOp (uiCA.py) takes 100 and waits. Second
-      # account: 256-bit loads and store-data uops take memBudgetWeights (load, store) and wait.
-      self.vecMemBudget = vecMemBudget
-      self.vecMemBudgetCap = vecMemBudgetCap
-      self.vecMemWeights = vecMemWeights
-      self.memBudgetWeights = memBudgetWeights
       # if set (with takenBranchPort): when two iterations of a loop are issued in the same cycle, the uop of the second branch uses this port
       # if fewer uops wait for it than for takenBranchPort
       self.secondTakenBranchPort = secondTakenBranchPort
@@ -418,10 +406,16 @@ class MicroArchConfig:
       # latest input: a uop on port 0 or 1 reads a result of a multiplier, or a multiplier reads an integer result or a logic result from port 0 or 1
       # (ROUND: twice as many)
       self.clusterBypassDelay = 0
-      # In loops with a store, vector operations share a budget with loads and stores: (added per cycle, largest value, load uop, store-data uop, 128-bit
-      # operation with a latency of 1, of 2 or 3, of 4 or more, largest debt (without effect), 256-bit operation with a latency of 2 or 3, of 4 or more).
-      # Loads and stores take their weight but do not wait; an operation (getStoreBudgetCost in uiCA.py) is only dispatched while the account is above 0
-      self.vecStoreBudget = ()
+      # if > 0: the power limiter of the core. The thread runs until its activity in a window of so many cycles is above activityTrigger (thousandths of the
+      # sustained rate times the length of the window); then it stops (nothing is issued or dispatched) until the average since the start of the window
+      # is down to the sustained rate (activityRates: for code with YMM registers, without them, and with 256-bit operations that raise the power
+      # license). Activity: activityPerCycle for each cycle in which the thread is not stopped, and activityWeights for each dispatched uop (loads,
+      # store data, other uops; each for 256 bits, for other vector registers, and for general-purpose registers only)
+      self.activityWindow = 0
+      self.activityRates = (0, 0, 0)
+      self.activityTrigger = 0
+      self.activityWeights = ((0, 0, 0), (0, 0, 0), (0, 0, 0))
+      self.activityPerCycle = 0
       # if > 0: at most this many unlaminated uops (entries of the instruction queue with several issue slots) are issued per cycle; the next one starts the
       # next issue group
       self.unlaminatedPerCycle = 0
@@ -1166,15 +1160,15 @@ MicroArchConfigs['ADL-P'].foldedShiftPortCycles = 2
 # An unlaminated uop is one of the first three queue entries of its issue group (perf, Core i7-12650H P-core: loops of nops with one to four
 # 'cmp byte ptr [rdi+r13], 1' or 'vpaddb xmm, xmm, [rdi+r13]' at regular and random positions, 58 of 62 within 3 %; counting slots: 54)
 MicroArchConfigs['ADL-P'].unlaminatedStartEntries = 3
-# 1-cycle 256-bit operations, loads and stores together reach about 3.27 per cycle (perf, Core i7-12650H P-core: K independent vpaddq ymm and L
-# loads of 32 bytes: 6.05 cycles for K = 12, L = 8, 7.35 for L = 12; the ports would allow 4.0; 256-bit loads and stores alone: L + 1.2 S per
-# 3.27). Multiplies, FP additions, conversions, xmm operations and general-purpose instructions do not take part; loads narrower than 32 bytes
-# weigh about half. Not reproduced: 3-cycle operations in the mix relax the limit, some shuffles count. uops.info's ADL-P has a weaker limit
-# (vpaddb ymm, ymm, m256: 0.40 cycles; here 0.61), so it may depend on the processor or its microcode.
-MicroArchConfigs['ADL-P'].vecMemBudget = 327
-MicroArchConfigs['ADL-P'].vecMemBudgetCap = 500
-MicroArchConfigs['ADL-P'].vecMemWeights = (100, 50, 65, 40)
-MicroArchConfigs['ADL-P'].memBudgetWeights = (100, 120)
+# The power limiter (perf, Core i7-12650H P-core, round 18): dense code runs at full speed and stops for 13 to 35 cycles about every 83 cycles, at any
+# clock frequency; the counters CORE_POWER.LICENSE_* show the license that sets the sustained rate. The trigger is the same for all three. The activity
+# is in thousandths of what the core sustains in a cycle of 256-bit code. 145 random loops made after the values were fixed, within 10 %: light
+# 256-bit code 44 -> 100, no 256-bit code 90 -> 94, raised license 74 -> 92 (before: vecMemBudget and vecStoreBudget, two fitted budgets, now removed)
+MicroArchConfigs['ADL-P'].activityWindow = 72
+MicroArchConfigs['ADL-P'].activityRates = (1000, 1053, 1338)
+MicroArchConfigs['ADL-P'].activityTrigger = 1155
+MicroArchConfigs['ADL-P'].activityWeights = ((256, 173, 173), (159, 159, 159), (209, 117, 33))
+MicroArchConfigs['ADL-P'].activityPerCycle = 327
 # Two taken loop branches per cycle, on ports 6 and 0 (perf, Core i7-12650H P-core: a loop of 3 fused uops 0.56 cycles per iteration, model without
 # this 1.00; one of 2 fused uops 0.50, model with this 0.67); the loop buffer holds 9 copies of a loop of up to 8 uops
 MicroArchConfigs['ADL-P'].secondTakenBranchPort = '0'
@@ -1254,9 +1248,6 @@ MicroArchConfigs['ADL-P'].intDividerPort = '1'
 MicroArchConfigs['ADL-P'].intDividerPortCycles = 2
 # At most two unlaminated uops are issued per cycle (perf, Core i7-12650H P-core, round 17; loops where the rule matters within 5 %: 5 -> 44 of 48)
 MicroArchConfigs['ADL-P'].unlaminatedPerCycle = 2
-# 128-bit operations, loads and stores together (perf, Core i7-12650H P-core, round 17: four loads, five stores or six operations cost about one cycle;
-# a fit without a known mechanism; loops where the rule matters within 5 %: 304 -> 450 of 646)
-MicroArchConfigs['ADL-P'].vecStoreBudget = (1030, 20000, 229, 175, 149, 171, 183, 1000000, 90, 167)
 # One cycle between multipliers and 1-cycle units (perf, Core i7-12650H P-core, round 17: per round 'mul, shift, mul' +2 cycles, 'mul, paddd' +1.4;
 # fresh chains within 5 %: 2 -> 89 of 89)
 MicroArchConfigs['ADL-P'].clusterBypassDelay = 1

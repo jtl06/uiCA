@@ -1223,7 +1223,7 @@ class FrontEnd:
 
    def cycle(self, clock):
       issueUops = []
-      if not self.reorderBuffer.isFull() and not self.scheduler.isFull() and self.reorderBuffer.memOpsFit(self.IDQ) and self.reorderBuffer.vecRegsFit(self.IDQ): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
+      if (not self.scheduler.isStopped(clock)) and not self.reorderBuffer.isFull() and not self.scheduler.isFull() and self.reorderBuffer.memOpsFit(self.IDQ) and self.reorderBuffer.vecRegsFit(self.IDQ): # len(self.IDQ) >= uArchConfig.issueWidth and the first check seems to be wrong, but leads to better results
          issueUops = self.renamer.cycle(self.scheduler.getFreeLoadQueueEntries(clock))
 
       for fusedUop in issueUops:
@@ -1996,34 +1996,27 @@ def sameLineFoldedOffsets(addr1, addr2):
    return abs(eff(addr1) - eff(addr2)) < 64
 
 
-# 256-bit operations that take part in MicroArchConfig.vecMemBudget: uops on ports 0, 1 and 5 with a latency of 1; tests and moves of masks to
-# general-purpose registers; and single-source operations with a latency of 1 whose memory form has only an upper bound in the data
-BUDGET_OP_RE = re.compile(r'V(PABS[BWD]|PSHUF(D|HW|LW)|PERMILP[SD]|MOVS[HL]DUP|MOVDDUP|PTEST|TESTP[SD]|PMOVMSKB|MOVMSKP[SD])[ _]')
+# 256-bit operations that raise the power license of the core: FP arithmetic, comparisons, rounding and conversions, and integer multiplications.
+# The others do not (logic, shuffles, blends, shifts, integer additions, AES, PSADBW, and the estimates RCP and RSQRT)
+RAISES_LICENSE_RE = re.compile(r'V(ADDP|SUBP|ADDSUBP|HADDP|HSUBP|MULP|DIVP|SQRTP|MAXP|MINP|CMPP|DPP|ROUNDP|CVT|FM|FNM|PMUL|PMADD|PDP)')
 
-def isBudgetVecOp(prop):
-   if prop.isLoadUop or prop.isStoreAddressUop or prop.isStoreDataUop or prop.divCycles or ('YMM' not in prop.instr.instrStr):
-      return False
-   if (not prop.possiblePorts) or any((p not in ('0', '1', '5')) for p in prop.possiblePorts):
-      return False
-   return (max(prop.latencies.values(), default=1) <= 1) or (BUDGET_OP_RE.match(prop.instr.instrStr) is not None)
+def getActivityRate(instructions, uArchConfig):
+   # MicroArchConfig.activityRates: the activity per cycle that the core sustains with this code
+   wide = [instr.instrStr for instr in instructions if 'YMM' in instr.instrStr]
+   if any(RAISES_LICENSE_RE.match(s) for s in wide):
+      return uArchConfig.activityRates[2]
+   return uArchConfig.activityRates[0 if wide else 1]
 
-
-STORE_BUDGET_EXCLUDED_RE = re.compile(r'^V?(PMULL|PMULH|PMADD)') # see getStoreBudgetCost
-
-def getStoreBudgetCost(prop, weights):
-   # MicroArchConfig.vecStoreBudget: the weight of a uop, and whether it waits for the account
-   if prop.isLoadUop:
-      return (weights[2], False)
-   if prop.isStoreDataUop:
-      return (weights[3], False)
+def getActivity(prop, weights):
+   # MicroArchConfig.activityWeights: the activity of a uop when it is dispatched. A store counts once, with its data; loads and stores by the width
+   # of their memory operand (so a broadcast is a narrow load), other uops by their widest register
    instrStr = prop.instr.instrStr
-   if (prop.isStoreAddressUop or prop.divCycles or (('XMM' not in instrStr) and ('YMM' not in instrStr)) or (not prop.possiblePorts)
-         or any((p not in ('0', '1', '5')) for p in prop.possiblePorts) or STORE_BUDGET_EXCLUDED_RE.match(instrStr)):
-      return (0, False)
-   lat = max(prop.latencies.values(), default=1)
-   if 'YMM' in instrStr:
-      return (0, False) if (lat <= 1) else (weights[8 if (lat <= 3) else 9], True)
-   return (weights[4 if (lat <= 1) else 5 if (lat <= 3) else 6], True)
+   if prop.isLoadUop or prop.isStoreDataUop:
+      width = 0 if ('M256' in instrStr) else 1 if (('XMM' in instrStr) or ('YMM' in instrStr)) else 2
+      return weights[0 if prop.isLoadUop else 1][width]
+   if prop.isStoreAddressUop:
+      return 0
+   return weights[2][0 if ('YMM' in instrStr) else 1 if ('XMM' in instrStr) else 2]
 
 def isFMAUnitUop(prop):
    # MicroArchConfig.fmaUnitBudget
@@ -2109,17 +2102,19 @@ class Scheduler:
       self.waitingItems = [] # those that still wait for a queue
       self.queueOfUop = {} # uops that have an entry in a queue
       self.queueHistory = deque(maxlen=(uArchConfig.queueBinding[0] if self.binding else 1)) # queueCount at the end of the last cycles
-      self.budgets = [0, 0] # MicroArchConfig.vecMemBudget: the two accounts
-      self.storeBudget = 0 # MicroArchConfig.vecStoreBudget: the account
-      self.useStoreBudget = False # set in runSimulation if the loop has a store
+      # MicroArchConfig.activityWindow
+      self.activityRate = 0 # set in runSimulation
+      self.activityStart = 0 # the cycle in which the window started
+      self.activity = 0 # of the window so far
+      self.stoppedUntil = 0
+      self.resumed = [] # the cycles in which the thread went on after a stop
+      self.activityOfUop = {} # properties of a uop -> getActivity
       self.fmaBudget = 0 # MicroArchConfig.fmaUnitBudget: the account
       self.fmaUnitUops = {} # properties of a uop -> isFMAUnitUop
       self.accessAccount = 0 # MicroArchConfig.accessBudget
       self.codeUsesZMM = False # set in runSimulation
       self.accessWeights = {} # properties of a uop -> getAccessWeight
       self.writeBuffer = None # MicroArchConfig.storeWriteBuffer: that of the reorder buffer, set in runSimulation
-      self.storeBudgetCosts = {} # properties of a uop -> getStoreBudgetCost
-      self.budgetCosts = {} # properties of a uop -> what it takes from the two accounts, and the account it waits for (None: it does not wait)
 
    def isFull(self):
       if len(self.uops) + self.uArchConfig.issueWidth > self.uArchConfig.RSWidth:
@@ -2236,29 +2231,6 @@ class Scheduler:
          n += 1
       return n
 
-   def getBudgetCosts(self, prop):
-      # MicroArchConfig.vecMemBudget
-      costs = self.budgetCosts.get(prop)
-      if costs is None:
-         w = self.uArchConfig.vecMemWeights
-         wide = 'M256' in prop.instr.instrStr
-         if prop.isLoadUop:
-            costs = (w[0], self.uArchConfig.memBudgetWeights[0], 1) if wide else (w[1], 0, None)
-         elif prop.isStoreDataUop:
-            costs = (w[2], self.uArchConfig.memBudgetWeights[1], 1) if wide else (w[3], 0, None)
-         elif isBudgetVecOp(prop):
-            costs = (100, 0, 0)
-         else:
-            costs = (0, 0, None)
-         self.budgetCosts[prop] = costs
-      return costs
-
-   def getStoreBudgetCost(self, prop):
-      cost = self.storeBudgetCosts.get(prop)
-      if cost is None:
-         cost = self.storeBudgetCosts[prop] = getStoreBudgetCost(prop, self.uArchConfig.vecStoreBudget)
-      return cost
-
    def getAccessWeight(self, prop):
       if prop not in self.accessWeights:
          self.accessWeights[prop] = getAccessWeight(prop, self.uArchConfig.accessWeights[1 if self.codeUsesZMM else 0])
@@ -2270,13 +2242,27 @@ class Scheduler:
          res = self.fmaUnitUops[prop] = isFMAUnitUop(prop)
       return res
 
-   def mayDispatch(self, uop):
-      if self.useStoreBudget and (self.storeBudget <= 0) and self.getStoreBudgetCost(uop.prop)[1]:
-         return False
-      if not self.uArchConfig.vecMemBudget:
-         return True
-      account = self.getBudgetCosts(uop.prop)[2]
-      return (account is None) or (self.budgets[account] > 0)
+   def isStopped(self, clock):
+      # MicroArchConfig.activityWindow
+      return clock < self.stoppedUntil
+
+   def checkActivity(self, clock):
+      # MicroArchConfig.activityWindow: once per cycle, before the dispatch; stops the thread if the window has reached the trigger
+      cfg = self.uArchConfig
+      if self.isStopped(clock):
+         return
+      if self.activity > self.activityRate * cfg.activityTrigger * cfg.activityWindow // 1000:
+         # until the average is down to the sustained rate (to the nearest cycle)
+         self.stoppedUntil = self.activityStart + (self.activity + self.activityRate // 2) // self.activityRate
+         self.activityStart = max(self.stoppedUntil, clock)
+         self.activity = 0
+         self.resumed.append(self.activityStart)
+         if self.isStopped(clock):
+            return
+      elif clock - self.activityStart >= cfg.activityWindow:
+         self.activityStart = clock
+         self.activity = 0
+      self.activity += cfg.activityPerCycle
 
    def dispatchUops(self, clock):
       applicablePorts = self.allPortsList[:]
@@ -2299,14 +2285,6 @@ class Scheduler:
          if uop2.prop.isLoadUop and uop3.prop.isLoadUop and (('M256' in uop2.instrI.instr.instrStr) or ('M256' in uop3.instrI.instr.instrStr)):
             applicablePorts.remove('3' if uop2.idx < uop3.idx else '2')
 
-      vecMemBudget = self.uArchConfig.vecMemBudget
-      if self.useStoreBudget:
-         self.storeBudget = min(self.storeBudget + self.uArchConfig.vecStoreBudget[0], self.uArchConfig.vecStoreBudget[1])
-      if vecMemBudget:
-         self.budgets = [min(b + vecMemBudget, self.uArchConfig.vecMemBudgetCap) for b in self.budgets]
-         # loads and stores before the operations (which wait for what is left), each by the age of the oldest ready uop
-         applicablePorts.sort(key=lambda p: (p in ('0', '1', '5'), self.readyQueue[p][0][0] if self.readyQueue[p] else 0))
-
       fmaUnitBudget = self.uArchConfig.fmaUnitBudget
       if fmaUnitBudget:
          self.fmaBudget = min(self.fmaBudget + fmaUnitBudget[0], fmaUnitBudget[1])
@@ -2316,10 +2294,15 @@ class Scheduler:
          self.accessAccount = min(self.accessAccount + accessBudget[0], accessBudget[1])
 
       gprReadsLeft = self.uArchConfig.gprReadPorts
-      if gprReadsLeft and not vecMemBudget:
-         # MicroArchConfig.gprReadPorts: ALU ports first, then load, store-data and store-address ports (with vecMemBudget: in its order)
+      if gprReadsLeft:
+         # MicroArchConfig.gprReadPorts: ALU ports first, then load, store-data and store-address ports
          cfg = self.uArchConfig
          applicablePorts.sort(key=lambda p: 3 if p in cfg.storeAddrPorts else 2 if p in cfg.storeDataPorts else 1 if p in cfg.loadPorts else 0)
+
+      if self.uArchConfig.activityWindow:
+         self.checkActivity(clock)
+         if self.isStopped(clock):
+            applicablePorts = []
 
       uopsDispatched = []
       for port in applicablePorts:
@@ -2351,8 +2334,6 @@ class Scheduler:
             taken = self.wbTaken[port]
             uop = None
             for e in sorted(queue):
-               if (vecMemBudget or self.useStoreBudget) and not self.mayDispatch(e[1]):
-                  continue
                if fmaUnitBudget and (self.fmaBudget < fmaUnitBudget[2]) and self.usesFMAUnit(e[1].prop):
                   continue
                lats = e[1].prop.latencies
@@ -2386,22 +2367,13 @@ class Scheduler:
             if uop is None:
                continue
             self.wbWaits.pop(uop, None)
-         elif (vecMemBudget or self.useStoreBudget) and not self.mayDispatch(queue[0][1]):
-            # the oldest ready uop that does not wait for the account
-            e = min((e for e in queue if self.mayDispatch(e[1])), default=None)
-            if e is None:
-               continue
-            uop = e[1]
-            queue.remove(e); heapify(queue)
          else:
             uop = heappop(queue)[1]
 
-         if vecMemBudget:
-            c0, c1, _ = self.getBudgetCosts(uop.prop)
-            self.budgets[0] -= c0
-            self.budgets[1] -= c1
-         if self.useStoreBudget:
-            self.storeBudget -= self.getStoreBudgetCost(uop.prop)[0]
+         if self.uArchConfig.activityWindow:
+            if uop.prop not in self.activityOfUop:
+               self.activityOfUop[uop.prop] = getActivity(uop.prop, self.uArchConfig.activityWeights)
+            self.activity += self.activityOfUop[uop.prop]
 
          if fmaUnitBudget and (uop.prop.isLoadUop or uop.prop.isStoreDataUop or self.usesFMAUnit(uop.prop)):
             self.fmaBudget -= fmaUnitBudget[2]
@@ -3965,8 +3937,8 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
    rb = ReorderBuffer(retireQueue, uArchConfig)
    scheduler = Scheduler(uArchConfig)
    scheduler.writeBuffer = rb.writeBuffer
-   scheduler.useStoreBudget = bool(uArchConfig.vecStoreBudget) and any(p.isStoreDataUop for instr in instructions for lamUop in instr.UopPropertiesList
-                                                                       for p in (lamUop if isinstance(lamUop, (list, tuple)) else (lamUop,)))
+   if uArchConfig.activityWindow:
+      scheduler.activityRate = getActivityRate(instructions, uArchConfig)
 
    scheduler.codeUsesZMM = any(('ZMM' in instr.instrStr) for instr in instructions)
 
@@ -4010,6 +3982,18 @@ def _runSimulation(disas, uArchConfig: MicroArchConfig, alignmentOffset, initPol
 
    if opCachePeriod and (lastRelevantRound - firstRelevantRound >= opCachePeriod):
       lastRelevantRound -= (lastRelevantRound - firstRelevantRound) % opCachePeriod
+
+   if scheduler.resumed:
+      # MicroArchConfig.activityWindow: the last round that ends about as long after a stop as the first one, so that whole periods are measured
+      endOfRound = lambda r: uopsForRound[r][lastApplicableInstr][-1].retired
+      def timeSinceStop(r):
+         return min((endOfRound(r) - c for c in scheduler.resumed if c <= endOfRound(r)), default=None)
+      timeOfFirst = timeSinceStop(firstRelevantRound)
+      if timeOfFirst is not None:
+         candidates = [r for r in range(firstRelevantRound + 1, lastRelevantRound + 1)
+                       if endOfRound(lastRelevantRound) - endOfRound(r) <= 2 * uArchConfig.activityWindow]
+         if candidates:
+            lastRelevantRound = min(candidates, key=lambda r: (abs(timeSinceStop(r) - timeOfFirst), -r))
 
    uopsForRelRound = uopsForRound[firstRelevantRound:(lastRelevantRound+1)]
 
