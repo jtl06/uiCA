@@ -38,7 +38,7 @@ Not included in `-arch all`; selected with `-arch ZEN3`, `-arch ADL-P`, `-arch I
 
 **All three** (`a5ef6c2`): memory-renaming width rules, wider-load forwarding failure, value numbering through memory, shift-by-CL flags.
 
-New `MicroArchConfig` parameters (defaults keep the stock models unchanged): `isAMD`, `experimental`, `portNames`, `portAssignment`, `loadPorts`, `storeAddrPorts`, `storeDataPorts`, `vectorStoreDataPorts`, `fusiblePorts`, `dividerPort`, `loadLatency`, `takenBranchPort`, `loadLineSlots`, `storeLineRestrictedPorts`, `memoryRenaming`, `memRenamingWidths`, `memRenamingExcluded`, `memRenamingFoldedCheck`, `loadValueNumbering`, `storeForwardDelay`, `storeForwardFailDelay`, `rmwForwardDelayOverride`, `simpleRMWForwardDelay`, `narrowStorePenalty`, `sameRegMoveEliminated`, `renameImmediateFolding`, `opCacheEntryOps`, `opCacheEntryFields`, `dataFrom`; round 18: `opCacheLinesAhead`, `linesPerGroup`, `branchesPerGroup`.
+New `MicroArchConfig` parameters (defaults keep the stock models unchanged): `isAMD`, `experimental`, `portNames`, `portAssignment`, `loadPorts`, `storeAddrPorts`, `storeDataPorts`, `fusiblePorts`, `dividerPort`, `loadLatency`, `takenBranchPort`, `loadLineSlots`, `memoryRenaming`, `memRenamingWidths`, `memRenamingFoldedCheck`, `memRenamingSimpleAddress`, `loadValueNumbering`, `storeForwardDelay`, `simpleRMWForwardDelay`, `sameRegMoveEliminated`, `renameImmediateFolding`, `opCacheEntryOps`, `opCacheEntryFields`, `dataFrom`; round 18: `opCacheLinesAhead`, `linesPerGroup`.
 
 Fork-only fixes: `917878c` crash (KeyError) with `renameImmediateFolding` and move elimination; `4351920` crash (TypeError) while
 writing the `-json` output for an instruction with a fractional throughput limit (the `executed` event goes to the cycle in which it
@@ -447,6 +447,49 @@ for 77 loops on 21 configurations is identical.
 
 Measured, but not adopted because the development loops do not improve: `xor r, r` without an ALU, ports of the moves between
 general-purpose and vector registers, VPERMD on the lane-crossing unit.
+
+### Fewer rules
+
+41 parameters are gone. A parameter was taken out if at least two of these three hold:
+
+1. no document and no probe shows the behavior;
+2. it hardly helps: without it alone, the mean error of the real loops and of the BHive blocks (development parts) rises by less than
+   0.1 points, and the share within 10 % falls by less than 0.3 points;
+3. it is for one CPU, or for one kind of code that is rare.
+
+| Part | Parameters |
+|---|---|
+| not used, or with next to no effect on code | `storeForwardFailInterval`, `storeForwardFailDelay`, `storeLineRestrictedPorts`, `narrowStorePenalty`, `gprRegFileSize`, `gprRegFreeDelay`, `shaSrcBypassDelay`, `rmwForwardDelayOverride`, `rotateCarryRMWForwardDelay`, `loadOpForwardDelay`, `vectorStoreDataPorts` |
+| the renamer, memory renaming | `renamerImmediateLimit`, `foldedDelayInstrs`, `foldedStoreDataDelay`, `foldedFlagDelay`, `foldedNarrowMoveExecutes`, `idiomWritesFlags`, `memRenamingExcluded`, `memRenamingMaxStores`, `memRenamingRulesForAll`, `memRenamingAddressForms`, `memRenamingNotFromVector`, `memRenamingFoldedOnlyMov`, `canonicalMatchRenamed` |
+| stores and loads | `storeForwardEarly`, `storeForwardHiddenStores`, `storeForwardFailLoads`, `firstStoreWrittenAlone`, `wideStoreForwardDelay`, `storeDataFinish` |
+| the rest | `aluSlotMicrocodeCovers`, `microcodeAfterOddCycles`, `gprToVecOnePerCycle`, `branchesPerGroup`, `divCarriedRemainder`, `intDividerPortCycles`, `intDividerPortCyclesBySize`, `zmmPortsKeepOrder`, `zeroLiveInOperands`, `lsdStackAndHigh8`, `DSBSetWays` (now 6 everywhere) |
+
+One new parameter keeps what probes show clearly: with `memRenamingSimpleAddress` (ADL-P), a load whose address has an index register
+or is relative to RIP is not renamed. It fits the 65 loops that it changes better than the four `memRenaming*` parameters before it
+(measured 7.3 cycles, predicted 7; 6 before).
+
+`storeForwardHiddenStores` is gone as a parameter, but not as a behavior: a load finds a store that has its bytes although a younger,
+narrower store to the same address hides it. ZEN3 did that without a parameter; now every CPU with `storeForwardFailCommit` does. The
+E-core does it, too (8 new probe loops: the younger store changes nothing).
+
+`ADL-E` had the P-core's `storeForwardFailDelay` and `storeForwardFailInterval`, which nobody had checked there. It now has the shared rule
+`storeForwardFailCommit` with values from 72 probe loops on the E-core: 11 cycles from the store, and loads that fail to forward do not
+overlap. The five development loops with such a load were 11 to 38 % off and are now 5 to 9 % off.
+
+Without `memRenamingSimpleAddress`, and with `storeForwardHiddenStores` off, the simplified simulator gives the same prediction as the old one with the removed parameters switched off, for all
+of 94,523 blocks on the four CPUs (compared when `wbNoLoopBranch` was out as well; it is back: without it `ucomiss; dec; jnz` is predicted
+at 1.67 cycles instead of the measured 1.00). What they were worth, on development data (real loops: share within 10 %, averaged per library; the others: mean error):
+
+| | ZEN3 | ADL-P | ICX | ADL-E |
+|---|---:|---:|---:|---:|
+| real loops, before | 88.7 % | 96.9 % | 94.1 % | 75.7 % |
+| real loops, after | 88.5 % | 96.8 % | 94.1 % | 76.0 % |
+| BHive blocks, change of the mean error | +0.04 | +0.01 | 0.00 | |
+| random loops | 0.00 | +0.09 | 0.00 | |
+| probe loops | +0.57 | +0.21 | -0.25 | 0.00 |
+
+The probe loops lose most because many were written to show one of these rules. The original Intel models are unchanged. Older sections
+of this file still name the removed parameters.
 
 ## 3. Validation harness (`microbench/`)
 

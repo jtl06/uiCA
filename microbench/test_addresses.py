@@ -116,8 +116,7 @@ def main():
    for cpu in ('ICX', 'ADL-P', 'ADL-E', 'ZEN3', 'SKL'):
       cfg = MicroArchConfigs[cpu]
       for canonical in (False, True):
-         cfg.canonicalAddresses = canonical; cfg.memRenamingRulesForAll = False
-         cfg.canonicalMatchRenamed = True
+         cfg.canonicalAddresses = canonical
          for name, _, new, old in T:
             expected = new if canonical else old
             if (expected is None) or (cpu == 'SKL' and ('wider store' in name or name.startswith('tensorflow'))):
